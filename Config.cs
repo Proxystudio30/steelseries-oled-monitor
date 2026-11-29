@@ -144,12 +144,12 @@ public sealed class Config
     /// independante de la lecture des capteurs : c'est elle qui donne sa fluidite
     /// au spectre et au defilement du titre.
     ///
-    /// 33 ms font environ 30 images par seconde. Descendre plus bas n'apporte
+    /// 100 ms font 10 images par seconde. Descendre plus bas n apporte
     /// rien : le minuteur de Windows ne distingue pas les intervalles inferieurs
     /// a une quinzaine de millisecondes, et chaque image est un envoi reseau
     /// synchrone de plus.
     /// </summary>
-    public int IntervalleMusiqueMs { get; set; } = 33;
+    public int IntervalleMusiqueMs { get; set; } = 100;
 
     /// <summary>Vitesse de defilement d'un titre trop long, en pixels par seconde.</summary>
     public double VitesseDefilementPxParSeconde { get; set; } = 26;

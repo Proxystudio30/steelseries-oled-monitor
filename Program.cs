@@ -20,6 +20,18 @@ internal static class Program
             return;
         }
 
+        if (args.Contains("--rawinput"))
+        {
+            // Sonde d'etude : ecoute les rapports HID bruts et s'arrete seule.
+            var duree = 30;
+            var i = Array.IndexOf(args, "--rawinput");
+            if (i >= 0 && i + 1 < args.Length && int.TryParse(args[i + 1], out var d)) duree = Math.Clamp(d, 5, 300);
+
+            ApplicationConfiguration.Initialize();
+            SondeRawInput.Executer(Path.Combine(Dossier, "rawinput.txt"), duree);
+            return;
+        }
+
         using var unique = new Mutex(true, "OledMonitor_instance_unique", out var premier);
         if (!premier) return;
 

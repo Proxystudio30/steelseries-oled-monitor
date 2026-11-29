@@ -147,7 +147,7 @@ everything LibreHardwareMonitor can see on your machine.
 | `AmplitudeDecalage` | 2 | Shift range in pixels, also the margin reserved for it |
 | `MusiqueSurGameDac` | true | Now-playing on the GameDAC |
 | `StyleMusique` | `Spectre` | Layout: `Spectre`, `Onde`, `Titre`, `Centre`, `Compteur`, `Laterale`, `Geant` |
-| `IntervalleMusiqueMs` | 70 | Redraw period: the spectrum frame rate, and the title scroll |
+| `IntervalleMusiqueMs` | 100 | Redraw period: the spectrum frame rate, and the title scroll |
 | `VitesseDefilementPxParSeconde` | 26 | Scroll speed, `0` for a single static frame per track |
 | `DefilementContinu` | false | Scroll forever — **keeps the DAC menu unreachable** |
 | `DureeDefilementMaxSecondes` | 60 | Safety cap on one scrolling pass |
