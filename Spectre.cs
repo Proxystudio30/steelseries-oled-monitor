@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using NAudio.CoreAudioApi;
 using NAudio.Dsp;
 using NAudio.Wave;
@@ -88,6 +89,10 @@ public sealed class Spectre : IDisposable
                 .WithLoopbackCapture()
                 .Build();
             _format = _capture.WaveFormat;
+            if (!EstFlottant32(_format))
+                Program.Journaliser(
+                    $"Format de capture inexploitable ({_format?.Encoding}, {_format?.BitsPerSample} bits) : spectre indisponible.");
+
             _capture.DataAvailable += Recevoir;
             _capture.RecordingStopped += (_, _) => _prochaineTentative = DateTime.UtcNow.AddSeconds(2);
             _capture.StartRecording();
@@ -99,6 +104,21 @@ public sealed class Spectre : IDisposable
             Program.Journaliser($"Capture audio indisponible : {ex.GetBaseException().Message}");
         }
     }
+
+    /// <summary>Sous-format KSDATAFORMAT_SUBTYPE_IEEE_FLOAT.</summary>
+    private static readonly Guid SousFormatFlottant = new("00000003-0000-0010-8000-00aa00389b71");
+
+    /// <summary>
+    /// La capture n'est exploitable que si les echantillons sont des flottants
+    /// 32 bits, puisque le tampon est reinterprete tel quel. Un format PCM
+    /// 32 bits entier passerait un simple test de taille et donnerait des
+    /// valeurs de l'ordre du milliard, qui satureraient l'echelle adaptative
+    /// et videraient l'affichage sans aucun message.
+    /// </summary>
+    private static bool EstFlottant32([NotNullWhen(true)] WaveFormat? format) =>
+        format is { BitsPerSample: 32 }
+        && (format.Encoding == WaveFormatEncoding.IeeeFloat
+            || (format is WaveFormatExtensible etendu && etendu.SubFormat == SousFormatFlottant));
 
     private void Arreter()
     {
@@ -123,7 +143,7 @@ public sealed class Spectre : IDisposable
         long positionPeripherique, long positionHorloge)
     {
         var format = _format;
-        if (format is null || format.BitsPerSample != 32) return;
+        if (!EstFlottant32(format)) return;
 
         // WASAPI signale les paquets silencieux sans remplir le tampon : on les
         // traite comme du vrai silence, sinon le spectre resterait fige.

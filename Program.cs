@@ -53,7 +53,7 @@ internal static class Program
 internal sealed class Contexte : ApplicationContext
 {
     private Config _config;
-    private DecalageOled _decalage;
+    private DecalageOled _decalage = new(0, 90); // remplace par AppliquerDecalage
     private readonly Capteurs _capteurs;
     private readonly GameSense _gs = new();
     private readonly Rendu _rendu = new();
@@ -91,10 +91,19 @@ internal sealed class Contexte : ApplicationContext
 
     public Contexte()
     {
-        _config = Config.Charger(Program.FichierConfig);
+        try
+        {
+            _config = Config.Charger(Program.FichierConfig);
+        }
+        catch (Exception ex)
+        {
+            // Au demarrage il n'y a pas d'anciens reglages a conserver : on part
+            // sur les defauts, mais en le DISANT.
+            _config = new Config();
+            Program.Journaliser($"config.json illisible, reglages par defaut : {ex.Message}");
+        }
         _dateConfig = DateConfig();
-        _decalage = new DecalageOled(_config.AmplitudeDecalage, _config.PeriodeDecalageSecondes);
-        _rendu.Marge = Math.Max(0, _config.AmplitudeDecalage);
+        AppliquerDecalage();
 
         _capteurs = new Capteurs(_config);
         _musique.Initialiser();
@@ -124,6 +133,24 @@ internal sealed class Contexte : ApplicationContext
         _minuteurMusique = new System.Windows.Forms.Timer { Interval = Math.Max(15, _config.IntervalleMusiqueMs) };
         _minuteurMusique.Tick += (_, _) => RythmerMusique();
         if (_config.MusiqueSurGameDac) _minuteurMusique.Start();
+    }
+
+    /// <summary>
+    /// Applique le decalage anti-marquage, amplitude bornee.
+    ///
+    /// Le plafond n'est pas cosmetique : l'amplitude est retranchee des deux
+    /// cotes de chaque image, et le nombre de positions croit comme son carre.
+    /// Une faute de frappe dans config.json viderait l'ecran ou ferait allouer
+    /// des millions de positions a chaque rechargement.
+    /// </summary>
+    private void AppliquerDecalage()
+    {
+        var amplitude = Math.Clamp(_config.AmplitudeDecalage, 0, 6);
+        if (amplitude != _config.AmplitudeDecalage)
+            Program.Journaliser($"AmplitudeDecalage={_config.AmplitudeDecalage} hors bornes, ramene a {amplitude}.");
+
+        _decalage = new DecalageOled(amplitude, _config.PeriodeDecalageSecondes);
+        _rendu.Marge = amplitude;
     }
 
     /// <summary>Reporte les reglages de l'analyseur sur l'objet qui les applique.</summary>
@@ -189,8 +216,7 @@ internal sealed class Contexte : ApplicationContext
             // Charger reecrit le fichier : on relit la date APRES, sinon on
             // rechargerait en boucle a chaque tour.
             _dateConfig = DateConfig();
-            _decalage = new DecalageOled(_config.AmplitudeDecalage, _config.PeriodeDecalageSecondes);
-            _rendu.Marge = Math.Max(0, _config.AmplitudeDecalage);
+            AppliquerDecalage();
             _minuteur.Interval = Math.Max(250, _config.IntervalleMs);
             _minuteurMusique.Interval = Math.Max(15, _config.IntervalleMusiqueMs);
             if (_config.MusiqueSurGameDac)
@@ -232,16 +258,17 @@ internal sealed class Contexte : ApplicationContext
                 }
             });
 
+        // Avant toute sortie anticipee : la musique ne depend pas des capteurs,
+        // et une panne de lecture materielle ne doit pas figer l'autre ecran.
+        _musique.Rafraichir();
+
         if (_dernierReleve is not { } releve) return; // premier releve pas encore pret
 
         if (!releve.CpuLisible && !_elevationSignalee)
         {
             _elevationSignalee = true;
             Program.Journaliser("Temperature CPU illisible : l'application doit tourner en administrateur.");
-            _icone.Text = "OledMonitor - a lancer en administrateur";
         }
-
-        _musique.Rafraichir();
 
         // --- Faut-il allumer l'ecran du clavier ? ---
         var enCharge =
@@ -281,7 +308,11 @@ internal sealed class Contexte : ApplicationContext
             if (_gs.LireAdresse()) _gs.Enregistrer();
         }
 
-        _icone.Text = $"CPU {Fmt(releve.TempCpu)}  GPU {Fmt(releve.TempGpu)}";
+        // L'alerte d'elevation reste visible tant qu'elle vaut : sinon elle
+        // serait ecrasee par les temperatures au tour meme ou on la pose.
+        _icone.Text = releve.CpuLisible
+            ? $"CPU {Fmt(releve.TempCpu)}  GPU {Fmt(releve.TempGpu)}"
+            : $"GPU {Fmt(releve.TempGpu)} - a lancer en administrateur";
     }
 
     private static string Fmt(double? v) => v is null ? "--" : $"{(int)Math.Round(v.Value)}°";
@@ -427,13 +458,25 @@ internal sealed class Contexte : ApplicationContext
                 Niveaux = EstVivant ? _spectre.Lire(Rendu.CasesOnde) : null,
             },
             defilement, _decalage.Courant(), fige);
-        _gs.EnvoyerImage(GameSense.EvtGameDac, Rendu.Empaqueter(image), 128, 52);
+
+        if (!_gs.EnvoyerImage(GameSense.EvtGameDac, Rendu.Empaqueter(image), 128, 52))
+        {
+            // Engine a pu redemarrer : la liaison n'existe plus cote SteelSeries
+            // alors qu'on la croit toujours ouverte. On oublie tout pour que le
+            // prochain tour relie l'ecran et redessine.
+            _lieGameDac = false;
+            _titreAffiche = "";
+        }
     }
 
     private void RelacherGameDac()
     {
         _lieGameDac = false;
         _defilementActif = false;
+        // On oublie le titre en meme temps : c'est lui qui declenche la
+        // reliaison. Le garder ferait croire a l'ecran qu'il est deja a jour,
+        // et il resterait mort jusqu'au morceau suivant.
+        _titreAffiche = "";
         _gs.FermerGameDac();
     }
 

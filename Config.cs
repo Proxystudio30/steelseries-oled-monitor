@@ -185,18 +185,17 @@ public sealed class Config
             neuf.Sauver(chemin);
             return neuf;
         }
-        try
-        {
-            var lu = JsonSerializer.Deserialize<Config>(File.ReadAllText(chemin), Options) ?? new Config();
-            // On reecrit le fichier pour qu'il contienne toujours tous les reglages,
-            // y compris ceux ajoutes par une version plus recente du programme.
-            lu.Sauver(chemin);
-            return lu;
-        }
-        catch
-        {
-            return new Config();
-        }
+        // Volontairement SANS filet : un fichier illisible doit remonter a
+        // l'appelant, seul capable de decider s'il garde les reglages en cours
+        // ou s'il part sur les defauts. Les avaler ici reviendrait a tout
+        // remettre par defaut en silence, en annoncant un rechargement reussi.
+        var lu = JsonSerializer.Deserialize<Config>(File.ReadAllText(chemin), Options)
+                 ?? throw new InvalidDataException($"{chemin} ne contient aucun reglage.");
+
+        // On reecrit le fichier pour qu'il contienne toujours tous les reglages,
+        // y compris ceux ajoutes par une version plus recente du programme.
+        lu.Sauver(chemin);
+        return lu;
     }
 
     public void Sauver(string chemin) => File.WriteAllText(chemin, JsonSerializer.Serialize(this, Options));
