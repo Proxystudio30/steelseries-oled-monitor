@@ -45,8 +45,8 @@ internal static class Apercu
         var longue = new InfoMusique("Tous les memes - version longue", "Stromae", 0.72,
             TimeSpan.FromSeconds(212), TimeSpan.FromSeconds(295));
 
-        courte = courte with { Onde = OndeFactice(0.37) };
-        longue = longue with { Onde = OndeFactice(0.72) };
+        courte = courte with { Onde = OndeFactice(0.37), Niveaux = SpectreFactice(3) };
+        longue = longue with { Onde = OndeFactice(0.72), Niveaux = SpectreFactice(11) };
 
         foreach (var style in Rendu.StylesMusique)
         {
@@ -75,6 +75,25 @@ internal static class Apercu
     /// Un histogramme plausible pour l'apercu, rempli jusqu'a l'avancement donne.
     /// A l'usage, il se remplit avec le son reellement joue.
     /// </summary>
+    /// <summary>
+    /// Un spectre plausible pour l'apercu : beaucoup d'energie dans les graves,
+    /// une decroissance vers les aigus, et du relief. A l'usage, il vient de la
+    /// transformee de Fourier du son reellement joue.
+    /// </summary>
+    private static double[] SpectreFactice(int graine)
+    {
+        var alea = new Random(graine);
+        var colonnes = new double[Rendu.CasesOnde];
+        for (var i = 0; i < colonnes.Length; i++)
+        {
+            var part = (double)i / colonnes.Length;
+            var pente = Math.Pow(1 - part, 1.3);
+            var relief = 0.55 + 0.45 * alea.NextDouble();
+            colonnes[i] = Math.Clamp(pente * relief + 0.05, 0, 1);
+        }
+        return colonnes;
+    }
+
     private static Histogramme OndeFactice(double avancement)
     {
         var onde = new Histogramme(Rendu.CasesOnde);

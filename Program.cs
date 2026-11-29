@@ -48,6 +48,14 @@ internal sealed class Contexte : ApplicationContext
     private readonly Musique _musique = new();
     private readonly NiveauAudio _niveau = new();
     private readonly Histogramme _onde = new(Rendu.CasesOnde);
+    private readonly Spectre _spectre = new();
+
+    // La lecture des capteurs prend des dizaines de millisecondes : faite sur le
+    // fil de l'interface, elle hacherait le spectre une fois par seconde. Elle
+    // tourne donc a cote, et l'affichage se sert du dernier releve disponible.
+    private readonly object _verrouCapteurs = new();
+    private volatile Releve? _dernierReleve;
+    private Task? _lectureCapteurs;
     private readonly NotifyIcon _icone;
     private readonly System.Windows.Forms.Timer _minuteur;
     private readonly System.Windows.Forms.Timer _minuteurMusique;
@@ -78,7 +86,7 @@ internal sealed class Contexte : ApplicationContext
         _capteurs = new Capteurs(_config);
         _musique.Initialiser();
 
-        try { _capteurs.EcrireInventaire(Program.FichierInventaire); } catch { }
+        try { lock (_verrouCapteurs) _capteurs.EcrireInventaire(Program.FichierInventaire); } catch { }
 
         var enregistre = _gs.Enregistrer();
         Program.Journaliser(enregistre
@@ -130,7 +138,7 @@ internal sealed class Contexte : ApplicationContext
         menu.Items.Add("Ouvrir config.json", null, (_, _) => Ouvrir(Program.FichierConfig));
         menu.Items.Add("Voir les capteurs detectes", null, (_, _) =>
         {
-            try { _capteurs.EcrireInventaire(Program.FichierInventaire); } catch { }
+            try { lock (_verrouCapteurs) _capteurs.EcrireInventaire(Program.FichierInventaire); } catch { }
             Ouvrir(Program.FichierInventaire);
         });
         menu.Items.Add(new ToolStripSeparator());
@@ -183,16 +191,20 @@ internal sealed class Contexte : ApplicationContext
         RechargerConfigSiBesoin();
         if (_enPause) return;
 
-        Releve releve;
-        try
-        {
-            releve = _capteurs.Lire();
-        }
-        catch (Exception ex)
-        {
-            Program.Journaliser($"Lecture des capteurs impossible : {ex.Message}");
-            return;
-        }
+        if (_lectureCapteurs is null or { IsCompleted: true })
+            _lectureCapteurs = Task.Run(() =>
+            {
+                try
+                {
+                    lock (_verrouCapteurs) _dernierReleve = _capteurs.Lire();
+                }
+                catch (Exception ex)
+                {
+                    Program.Journaliser($"Lecture des capteurs impossible : {ex.Message}");
+                }
+            });
+
+        if (_dernierReleve is not { } releve) return; // premier releve pas encore pret
 
         if (!releve.CpuLisible && !_elevationSignalee)
         {
@@ -270,7 +282,8 @@ internal sealed class Contexte : ApplicationContext
         // L'echantillonnage tourne a la cadence de ce minuteur, independamment
         // de la cadence d'affichage : l'histogramme se remplit en continu meme
         // quand on n'ecrit sur l'ecran que toutes les quelques secondes.
-        if (_musique.EnLecture && _musique.Avancement is { } ou && _niveau.Crete() is { } crete)
+        if (!EstVivant && _musique.EnLecture
+            && _musique.Avancement is { } ou && _niveau.Crete() is { } crete)
             _onde.Enregistrer(ou, crete);
 
         if (!_musique.EnLecture || titre.Length == 0)
@@ -324,33 +337,48 @@ internal sealed class Contexte : ApplicationContext
             }
         }
 
+        var defilement = 0f;
+        if (_defilementActif)
+        {
+            var ecoule = _chrono.Elapsed.TotalSeconds - _defilementDebut;
+            if (ecoule >= _defilementDuree && !_config.DefilementContinu) _defilementActif = false;
+            else defilement = (float)(ecoule * _config.VitesseDefilementPxParSeconde);
+        }
+
+        // Le spectre represente le son de l'instant : il doit etre redessine a
+        // chaque tour, sinon il n'a aucun sens. Les autres mises en forme se
+        // contentent d'un rafraichissement lent, qui laisse le menu du GameDAC
+        // accessible entre deux images.
+        if (EstVivant)
+        {
+            EnvoyerMusique(titre, defilement, fige: !_defilementActif);
+            return;
+        }
+
         if (!_defilementActif)
         {
-            // Rafraichissement lent : il fait avancer la barre de progression et,
-            // accessoirement, reprend l'ecran si l'utilisateur l'a laisse sur le
-            // menu du GameDAC. Entre deux, le silence lui laisse son appareil.
             if (_chrono.Elapsed.TotalSeconds - _dernierEnvoi >= _config.RetourMusiqueSecondes)
                 EnvoyerMusique(titre, 0, fige: true);
             return;
         }
 
-        var ecoule = _chrono.Elapsed.TotalSeconds - _defilementDebut;
-        if (ecoule >= _defilementDuree && !_config.DefilementContinu)
-        {
-            _defilementActif = false;
-            EnvoyerMusique(titre, 0, fige: true);
-            return;
-        }
-
-        EnvoyerMusique(titre, (float)(ecoule * _config.VitesseDefilementPxParSeconde), fige: false);
+        EnvoyerMusique(titre, defilement, fige: false);
     }
+
+    /// <summary>Vrai pour les mises en forme qui doivent etre redessinees en continu.</summary>
+    private bool EstVivant => _config.StyleMusique == "Spectre";
 
     private void EnvoyerMusique(string titre, float defilement, bool fige)
     {
         _dernierEnvoi = _chrono.Elapsed.TotalSeconds;
         using var image = _rendu.PageMusique(
             _config.StyleMusique,
-            _musique.Info with { Titre = titre, Onde = _onde },
+            _musique.Info with
+            {
+                Titre = titre,
+                Onde = _onde,
+                Niveaux = EstVivant ? _spectre.Lire(Rendu.CasesOnde) : null,
+            },
             defilement, _decalage.Courant(), fige);
         _gs.EnvoyerImage(GameSense.EvtGameDac, Rendu.Empaqueter(image), 128, 52);
     }
@@ -378,8 +406,9 @@ internal sealed class Contexte : ApplicationContext
         _icone.Visible = false;
         _icone.Dispose();
         _rendu.Dispose();
-        _capteurs.Dispose();
+        lock (_verrouCapteurs) _capteurs.Dispose();
         _niveau.Dispose();
+        _spectre.Dispose();
         _gs.Dispose();
         ExitThread();
     }

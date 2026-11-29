@@ -10,7 +10,8 @@ public readonly record struct InfoMusique(
     double? Avancement,
     TimeSpan? Ecoule,
     TimeSpan? Duree,
-    Histogramme? Onde = null);
+    Histogramme? Onde = null,
+    double[]? Niveaux = null);
 
 /// <summary>
 /// Les mises en forme de l'ecran du GameDAC (128x52).
@@ -21,7 +22,7 @@ public readonly record struct InfoMusique(
 public sealed partial class Rendu
 {
     public static readonly string[] StylesMusique =
-        { "Onde", "Titre", "Centre", "Compteur", "Laterale", "Geant" };
+        { "Spectre", "Onde", "Titre", "Centre", "Compteur", "Laterale", "Geant" };
 
     /// <summary>
     /// Nombre de barres de l'histogramme. Choisi pour un pas de 2 pixels sur les
@@ -55,6 +56,7 @@ public sealed partial class Rendu
 
         switch (style)
         {
+            case "Spectre": StyleSpectre(g, info, defilement, fige, l, h); break;
             case "Onde": StyleOnde(g, info, defilement, fige, l, h); break;
             case "Centre": StyleCentre(g, info, defilement, fige, l, h); break;
             case "Compteur": StyleCompteur(g, info, defilement, fige, l, h); break;
@@ -87,6 +89,43 @@ public sealed partial class Rendu
     /// </summary>
     /// <summary>Pas des colonnes : un pixel de barre, un pixel de vide.</summary>
     private const int PasGrille = 2;
+
+    /// <summary>
+    /// Analyseur de spectre temps reel. Toute la largeur represente le son de
+    /// l'instant : les graves a gauche, les aigus a droite, reparti par octaves.
+    /// Rien n'est memorise, chaque image est recalculee.
+    ///
+    /// L'avancement dans le morceau garde une ligne d'un pixel tout en bas, pour
+    /// ne pas perdre l'information en liberant la barre.
+    /// </summary>
+    private void StyleSpectre(Graphics g, InfoMusique m, float defilement, bool fige, float l, float h)
+    {
+        TitreDefilant(g, m.Titre, defilement, fige, -1, l, 16, centre: false);
+        g.DrawString(m.Artiste, _petit, _blanc, new RectangleF(0, 14, l, 12), Gauche);
+
+        var basse = (int)h - 3;
+        var sommet = 26;
+        var hauteurMax = basse - sommet + 1;
+        var niveaux = m.Niveaux;
+
+        if (niveaux is { Length: > 0 })
+        {
+            for (var i = 0; i < niveaux.Length; i++)
+            {
+                var x = i * PasGrille;
+                if (x >= l) break;
+                var hauteur = (int)Math.Round(niveaux[i] * hauteurMax);
+                if (hauteur < 1) continue; // une colonne muette ne laisse rien
+                g.FillRectangle(_blanc, x, basse - hauteur + 1, 1, hauteur);
+            }
+        }
+
+        // Avancement, sur la derniere ligne seulement.
+        var bas = (int)h - 1;
+        var position = (int)(l * Math.Clamp(m.Avancement ?? 0, 0, 1));
+        if (position >= 1) g.FillRectangle(_blanc, 0, bas, position, 1);
+        for (var x = position; x < l; x += 4) g.FillRectangle(_blanc, x, bas, 1, 1);
+    }
 
     private void StyleOnde(Graphics g, InfoMusique m, float defilement, bool fige, float l, float h)
     {

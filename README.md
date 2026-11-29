@@ -23,8 +23,16 @@ GameSense API.
 
 - **Keyboard screen (128×40)** — rotates between three pages: CPU/GPU temperatures
   in large digits, fan speeds, and load + power draw.
-- **GameDAC screen (128×52)** — the current track, in one of six layouts. The
-  default draws a histogram of the track that **reveals itself as the song plays**:
+- **GameDAC screen (128×52)** — the current track, in one of seven layouts. The
+  default, `Spectre`, is a **real-time spectrum analyser**: the whole width shows
+  the sound of the moment, bass on the left, treble on the right, spread by
+  octaves rather than by hertz — the ear hears octaves, and a linear split would
+  give three quarters of the screen to inaudible highs. Nothing is remembered;
+  every frame is recomputed from a fresh FFT. Playback position keeps a single
+  pixel row at the very bottom.
+
+  The alternative, `Onde`, draws a histogram of the track that **reveals itself as
+  the song plays**:
   a track's waveform cannot be known ahead of time, so the app records the output
   level into buckets mapped to the playback position. The boundary between drawn
   and empty bars is the progress indicator.
@@ -131,8 +139,8 @@ everything LibreHardwareMonitor can see on your machine.
 | `PeriodeDecalageSecondes` | 90 | Seconds between shifts |
 | `AmplitudeDecalage` | 2 | Shift range in pixels, also the margin reserved for it |
 | `MusiqueSurGameDac` | true | Now-playing on the GameDAC |
-| `StyleMusique` | `Onde` | Layout: `Onde`, `Titre`, `Centre`, `Compteur`, `Laterale`, `Geant` |
-| `IntervalleMusiqueMs` | 100 | Redraw period during a scrolling pass |
+| `StyleMusique` | `Spectre` | Layout: `Spectre`, `Onde`, `Titre`, `Centre`, `Compteur`, `Laterale`, `Geant` |
+| `IntervalleMusiqueMs` | 70 | Redraw period: the spectrum frame rate, and the title scroll |
 | `VitesseDefilementPxParSeconde` | 26 | Scroll speed, `0` for a single static frame per track |
 | `DefilementContinu` | false | Scroll forever — **keeps the DAC menu unreachable** |
 | `DureeDefilementMaxSecondes` | 60 | Safety cap on one scrolling pass |
@@ -151,12 +159,20 @@ idles cooler, lower it.
 
 ## What it reads from your machine
 
-Hardware sensors, the title and artist Windows already exposes to any media
-client, and the **peak output level** of the default audio device — a single
-number between 0 and 1, read from the meter Windows maintains anyway. No audio is
-captured, recorded or transmitted, and nothing leaves the machine: every request
-goes to `127.0.0.1`.
+Hardware sensors, and the title and artist Windows already exposes to any media
+client.
 
+For the audio display it also reads the sound itself, and the two layouts differ
+on how:
+
+- `Spectre` opens a **WASAPI loopback capture** on the default output device —
+  the system mix, no microphone. Samples land in a 1024-value ring buffer
+  (~21 ms), are turned into a spectrum, and are overwritten by the next ones.
+  Nothing is stored, written to disk or transmitted.
+- `Onde` only reads the **peak meter** Windows maintains anyway: one number
+  between 0 and 1, no samples at all.
+
+Nothing leaves the machine either way: every request goes to `127.0.0.1`.
 `config.json`, `capteurs.txt` and `journal.txt` stay local and are git-ignored.
 
 ## License

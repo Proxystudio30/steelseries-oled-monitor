@@ -56,10 +56,10 @@ public sealed class Config
 
     /// <summary>
     /// Mise en forme de l'ecran du GameDAC. Valeurs possibles :
-    /// Onde, Titre, Centre, Compteur, Laterale, Geant.
+    /// Spectre, Onde, Titre, Centre, Compteur, Laterale, Geant.
     /// Lancer OledMonitor.exe --apercu pour toutes les voir en image.
     /// </summary>
-    public string StyleMusique { get; set; } = "Onde";
+    public string StyleMusique { get; set; } = "Spectre";
 
     /// <summary>
     /// Garde-fou sur la phase de defilement, en secondes. La duree reelle est
@@ -96,7 +96,7 @@ public sealed class Config
     /// independante de la lecture des capteurs : c'est elle qui rend le
     /// defilement du titre fluide.
     /// </summary>
-    public int IntervalleMusiqueMs { get; set; } = 100;
+    public int IntervalleMusiqueMs { get; set; } = 70;
 
     /// <summary>Vitesse de defilement d'un titre trop long, en pixels par seconde.</summary>
     public double VitesseDefilementPxParSeconde { get; set; } = 26;
