@@ -71,12 +71,26 @@ you left it on the menu. When playback stops, the event binding is removed
 entirely — and note that **stopping sends is not enough**: as long as the binding
 exists, SteelSeries keeps your last frame on screen.
 
-**Giving the screen back.** A real-time display writes constantly, so it never
-releases the device on its own. There is one usable signal: the GameDAC's dial
-drives the Windows output volume, and a volume change is observable through
-`AudioEndpointVolume`. When it moves, the app assumes you have your hand on the
-hardware, removes the event binding and stays quiet for a few seconds. The tray
-menu has a manual *release* entry for everything the dial does not cover.
+**Giving the screen back is a manual affair, and here is why.** A real-time
+display writes constantly, so it never releases the device on its own. Two
+automatic signals were tried and both failed:
+
+- *Reading the dial over HID.* The GameDAC exposes exactly one HID interface
+  (usage `0x000C0001`, 62-byte reports) and Windows lets you open it, but a
+  passive read receives nothing when the dial turns. Raw Input
+  (`WM_INPUT` + `RIDEV_INPUTSINK`, usage pages `0x0C` and `0x01/0x80`) captures
+  an Apex Pro's volume keys perfectly — reports `01 EA 00 00 00` — and still
+  nothing from the DAC. The dial does not push events to the host; GG polls it.
+- *Watching the Windows volume.* It fires, but for the wrong device: a
+  keyboard's volume roller changes the same value, so adjusting volume on the
+  keyboard blanked the DAC.
+
+So the tray menu's manual *release* entry is the only mechanism left.
+
+**`remove_game_event` is not surgical.** Removing one screen binding makes GG
+re-evaluate the active integration and reset the devices — on an Apex Pro the
+backlight goes out and comes back. Expect a visible blink on every release, and
+do not call it on a hair trigger.
 
 **Two timeouts, not one.** `game_event` only forwards a frame and answers in
 milliseconds, but `game_metadata` and `bind_game_event` make SteelSeries write to
@@ -152,7 +166,6 @@ everything LibreHardwareMonitor can see on your machine.
 | `DefilementContinu` | false | Scroll forever — **keeps the DAC menu unreachable** |
 | `DureeDefilementMaxSecondes` | 60 | Safety cap on one scrolling pass |
 | `RetourMusiqueSecondes` | 1 | Refresh period: animates the histogram, takes the screen back. Raise to 5 for a usable DAC menu |
-| `PauseApresVolumeSecondes` | 8 | Stop writing to the DAC for this long after a volume change, so its menu works |
 | `LiberationManuelleSecondes` | 30 | Duration of the tray menu's manual release |
 | `CapteurTempCpu` | `Core (Tctl/Tdie)` | CPU temperature sensor name |
 | `Ventilateurs` | `System Fan #1..3` | Sensor name → short label shown on screen |

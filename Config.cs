@@ -91,16 +91,6 @@ public sealed class Config
     /// </summary>
     public double RetourMusiqueSecondes { get; set; } = 1;
 
-    /// <summary>
-    /// Duree pendant laquelle le programme cesse d'ecrire sur l'ecran du GameDAC
-    /// apres une variation de volume, en secondes.
-    ///
-    /// La molette du GameDAC pilote le volume de Windows : quand elle bouge,
-    /// c'est que l'utilisateur a la main sur son appareil. On lui rend l'ecran
-    /// le temps qu'il consulte ses reglages. Mettre 0 pour desactiver.
-    /// </summary>
-    public double PauseApresVolumeSecondes { get; set; } = 8;
-
     /// <summary>Duree de la liberation demandee par le menu de l'icone, en secondes.</summary>
     public double LiberationManuelleSecondes { get; set; } = 30;
 

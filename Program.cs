@@ -336,13 +336,10 @@ internal sealed class Contexte : ApplicationContext
             return;
         }
 
-        // L'ecran du GameDAC est aussi son menu. On s'efface quand l'utilisateur
-        // a visiblement la main dessus : variation de volume (la molette pilote
-        // le volume de Windows) ou liberation demandee depuis l'icone.
-        if (_config.PauseApresVolumeSecondes > 0
-            && (DateTime.Now - _niveau.DerniereVariationVolume).TotalSeconds < _config.PauseApresVolumeSecondes)
-            _libereJusqua = _niveau.DerniereVariationVolume.AddSeconds(_config.PauseApresVolumeSecondes);
-
+        // L'ecran du GameDAC est aussi son menu, mais rien ne permet de savoir
+        // qu'on y touche : la molette n'emet aucun evenement vers l'hote, et
+        // surveiller le volume de Windows se declenchait sur celle du clavier.
+        // Seule reste la liberation demandee depuis l'icone.
         if (DateTime.Now < _libereJusqua)
         {
             if (_lieGameDac)
