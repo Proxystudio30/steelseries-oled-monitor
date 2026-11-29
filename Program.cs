@@ -109,7 +109,7 @@ internal sealed class Contexte : ApplicationContext
 
         // Boucle separee et beaucoup plus rapide pour le GameDAC : c'est elle qui
         // rend le defilement du titre fluide, sans multiplier les lectures de capteurs.
-        _minuteurMusique = new System.Windows.Forms.Timer { Interval = Math.Max(40, _config.IntervalleMusiqueMs) };
+        _minuteurMusique = new System.Windows.Forms.Timer { Interval = Math.Max(15, _config.IntervalleMusiqueMs) };
         _minuteurMusique.Tick += (_, _) => RythmerMusique();
         if (_config.MusiqueSurGameDac) _minuteurMusique.Start();
     }
@@ -180,7 +180,7 @@ internal sealed class Contexte : ApplicationContext
             _decalage = new DecalageOled(_config.AmplitudeDecalage, _config.PeriodeDecalageSecondes);
             _rendu.Marge = Math.Max(0, _config.AmplitudeDecalage);
             _minuteur.Interval = Math.Max(250, _config.IntervalleMs);
-            _minuteurMusique.Interval = Math.Max(40, _config.IntervalleMusiqueMs);
+            _minuteurMusique.Interval = Math.Max(15, _config.IntervalleMusiqueMs);
             if (_config.MusiqueSurGameDac)
             {
                 _minuteurMusique.Start();

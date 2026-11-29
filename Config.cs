@@ -141,10 +141,15 @@ public sealed class Config
 
     /// <summary>
     /// Cadence de redessin de l'ecran du GameDAC, en millisecondes. Elle est
-    /// independante de la lecture des capteurs : c'est elle qui rend le
-    /// defilement du titre fluide.
+    /// independante de la lecture des capteurs : c'est elle qui donne sa fluidite
+    /// au spectre et au defilement du titre.
+    ///
+    /// 33 ms font environ 30 images par seconde. Descendre plus bas n'apporte
+    /// rien : le minuteur de Windows ne distingue pas les intervalles inferieurs
+    /// a une quinzaine de millisecondes, et chaque image est un envoi reseau
+    /// synchrone de plus.
     /// </summary>
-    public int IntervalleMusiqueMs { get; set; } = 70;
+    public int IntervalleMusiqueMs { get; set; } = 33;
 
     /// <summary>Vitesse de defilement d'un titre trop long, en pixels par seconde.</summary>
     public double VitesseDefilementPxParSeconde { get; set; } = 26;
