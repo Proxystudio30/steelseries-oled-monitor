@@ -83,9 +83,13 @@ internal static class Apercu
         for (var i = 0; i < jusqua; i++)
         {
             // Un couplet plus calme, un refrain plus fort, et du relief par-dessus.
-            var structure = 0.45 + 0.35 * Math.Sin(i / 7.0);
-            var relief = alea.NextDouble() * 0.3;
-            onde.Enregistrer((i + 0.5) / Rendu.CasesOnde, (float)Math.Clamp(structure + relief, 0.05, 1));
+            // Plusieurs echantillons par case, comme a l'usage reel.
+            var structure = 0.40 + 0.30 * Math.Sin(i / 7.0) + 0.12 * Math.Sin(i / 2.3);
+            for (var k = 0; k < 20; k++)
+            {
+                var relief = alea.NextDouble() * 0.35;
+                onde.Enregistrer((i + 0.5) / Rendu.CasesOnde, Math.Clamp(structure + relief, 0.02, 1));
+            }
         }
         return onde;
     }

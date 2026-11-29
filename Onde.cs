@@ -65,73 +65,123 @@ public sealed class NiveauAudio : IDisposable
     }
 }
 
+
 /// <summary>
 /// Histogramme du morceau en cours.
 ///
-/// L'onde d'un morceau ne peut pas etre connue a l'avance : on l'ecrit donc au
-/// fur et a mesure de l'ecoute. Chaque case correspond a une tranche du morceau,
-/// et ne retient que le niveau le plus fort entendu pendant cette tranche.
-/// L'histogramme se decouvre ainsi tout seul, au rythme de la lecture.
+/// L'onde d'un titre ne peut pas etre connue a l'avance : on l'ecrit au fil de
+/// l'ecoute, en rangeant le niveau de sortie dans la case correspondant a la
+/// position de lecture. L'histogramme se decouvre donc tout seul.
+///
+/// Deux choix comptent pour que le resultat ressemble a une onde et non a un mur :
+///
+/// 1. Chaque case retient la MOYENNE des niveaux entendus, pas leur maximum. Une
+///    case couvre plusieurs secondes ; sur une telle duree, le niveau de crete
+///    est presque toujours proche du maximum du morceau, et toutes les barres
+///    sortiraient a la meme hauteur. La moyenne suit l'intensite du passage.
+///
+/// 2. L'echelle est RELATIVE au morceau. Une reference suit le niveau le plus
+///    fort rencontre et redescend lentement, de sorte qu'un titre discret
+///    remplisse l'ecran comme un titre compresse, et qu'un passage calme reste
+///    visiblement plus bas qu'un refrain.
 /// </summary>
 public sealed class Histogramme
 {
-    private readonly float[] _cases;
-    private readonly bool[] _remplies;
+    private readonly double[] _somme;
+    private readonly int[] _nombre;
+
+    /// <summary>En dessous, on considere que c'est du silence et non un morceau discret.</summary>
+    private const double PlancherReference = 0.015;
+
+    /// <summary>
+    /// Decroissance de la reference a chaque echantillon. Assez lente pour ne pas
+    /// suivre les transitoires, assez vive pour s'adapter en une dizaine de
+    /// secondes si le morceau change d'intensite.
+    /// </summary>
+    private const double DecroissanceReference = 0.9985;
+
+    /// <summary>
+    /// Derive du plancher a chaque echantillon : il remonte tout seul, pour ne
+    /// pas rester bloque sur un silence entendu au debut du morceau.
+    /// </summary>
+    private const double DeriveDuPlancher = 1.0004;
+
+    private double _reference = PlancherReference;
+    private double _plancher = 1;
 
     public Histogramme(int nombreDeCases)
     {
-        _cases = new float[nombreDeCases];
-        _remplies = new bool[nombreDeCases];
+        _somme = new double[nombreDeCases];
+        _nombre = new int[nombreDeCases];
     }
 
-    public int NombreDeCases => _cases.Length;
+    public int NombreDeCases => _somme.Length;
 
     /// <summary>Case en cours d'ecriture, ou -1 si rien n'a encore ete entendu.</summary>
     public int IndexCourant { get; private set; } = -1;
 
     /// <summary>
-    /// Niveau instantane de la case en cours. Il sert a faire vivre la barre de
-    /// tete : une case couvre plusieurs secondes de musique, donc sans cela
-    /// l'affichage resterait fige entre deux barres.
+    /// Niveau instantane de la case en cours. Il fait vivre la barre de tete :
+    /// une case couvre plusieurs secondes, donc sans cela l'affichage resterait
+    /// fige entre deux barres.
     /// </summary>
-    public float NiveauCourant { get; private set; }
+    public double NiveauCourant { get; private set; }
 
-    /// <summary>Remet l'histogramme a zero : a appeler a chaque changement de morceau.</summary>
     public void Reinitialiser()
     {
-        Array.Clear(_cases);
-        Array.Clear(_remplies);
+        Array.Clear(_somme);
+        Array.Clear(_nombre);
         IndexCourant = -1;
         NiveauCourant = 0;
+        _reference = PlancherReference;
+        _plancher = 1;
     }
 
     /// <summary>Range un niveau dans la case correspondant a l'avancement donne.</summary>
-    public void Enregistrer(double avancement, float niveau)
+    public void Enregistrer(double avancement, double niveau)
     {
-        var i = (int)(Math.Clamp(avancement, 0, 0.9999) * _cases.Length);
-        if (niveau > _cases[i]) _cases[i] = niveau;
-        _remplies[i] = true;
-
+        var i = (int)(Math.Clamp(avancement, 0, 0.9999) * _somme.Length);
+        _somme[i] += niveau;
+        _nombre[i]++;
         IndexCourant = i;
-        // Descente amortie : une crete tombe moins vite qu'elle ne monte, sinon
-        // la barre de tete clignote au lieu de suivre la musique.
-        NiveauCourant = niveau > NiveauCourant ? niveau : NiveauCourant * 0.6f + niveau * 0.4f;
+
+        // Descente amortie : une crete retombe moins vite qu'elle ne monte,
+        // sinon la barre de tete clignoterait au lieu de suivre la musique.
+        NiveauCourant = niveau > NiveauCourant ? niveau : NiveauCourant * 0.6 + niveau * 0.4;
+
+        // Sensibilite adaptative, aux DEUX bouts. Caler l'echelle sur le seul
+        // niveau le plus fort ne suffit pas : la difference d'intensite entre un
+        // couplet et un refrain est faible en valeur absolue, et toutes les
+        // barres sortiraient tassees en haut. En suivant aussi le niveau le plus
+        // bas, on etale la plage reellement utilisee par le morceau sur toute la
+        // hauteur de l'ecran.
+        var moyenne = _somme[i] / _nombre[i];
+
+        _reference = Math.Max(_reference * DecroissanceReference, PlancherReference);
+        if (moyenne > _reference) _reference = moyenne;
+        if (NiveauCourant > _reference) _reference = NiveauCourant;
+
+        _plancher *= DeriveDuPlancher;
+        if (moyenne < _plancher) _plancher = moyenne;
+        // On garde une plage utile : sans cela, un morceau tres regulier ferait
+        // se rejoindre les deux bornes et l'affichage deviendrait erratique.
+        _plancher = Math.Min(_plancher, _reference * 0.75);
     }
 
     /// <summary>
-    /// Hauteur a dessiner pour une case, de 0 a 1, ou null si rien n'a encore
-    /// ete entendu a cet endroit du morceau.
+    /// Hauteur a dessiner pour une case, de 0 a 1, ou null si rien n'a encore ete
+    /// entendu a cet endroit du morceau.
     ///
-    /// La racine carree redresse l'echelle : en lineaire, tout ce qui n'est pas
-    /// un pic serait ecrase sur deux pixels.
+    /// La valeur est ramenee dans la plage reellement utilisee par le morceau,
+    /// puis legerement redressee : une racine complete tasserait tout en haut.
     /// </summary>
     public double? Hauteur(int index)
     {
-        if (index < 0 || index >= _cases.Length || !_remplies[index]) return null;
+        if (index < 0 || index >= _somme.Length || _nombre[index] == 0) return null;
 
-        // La case en cours affiche le niveau de l'instant, les precedentes le
-        // maximum entendu : la tete vit, le passe reste stable.
-        var brut = index == IndexCourant ? NiveauCourant : _cases[index];
-        return Math.Sqrt(Math.Clamp(brut, 0, 1));
+        var brut = index == IndexCourant ? NiveauCourant : _somme[index] / _nombre[index];
+        var plage = Math.Max(1e-6, _reference - _plancher);
+        var part = Math.Clamp((brut - _plancher) / plage, 0, 1);
+        return Math.Pow(part, 0.7);
     }
 }

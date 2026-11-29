@@ -85,30 +85,42 @@ public sealed partial class Rendu
     /// ou le morceau a deja ete entendu. L'avancement et la forme de l'onde sont
     /// donc lus d'un seul coup d'oeil.
     /// </summary>
+    /// <summary>Pas des colonnes : un pixel de barre, un pixel de vide.</summary>
+    private const int PasGrille = 2;
+
     private void StyleOnde(Graphics g, InfoMusique m, float defilement, bool fige, float l, float h)
     {
-        TitreDefilant(g, m.Titre, defilement, fige, -1, l, 17, centre: false);
-        g.DrawString(m.Artiste, _petit, _blanc, new RectangleF(0, 15, l, 13), Gauche);
+        TitreDefilant(g, m.Titre, defilement, fige, -1, l, 16, centre: false);
+        g.DrawString(m.Artiste, _petit, _blanc, new RectangleF(0, 14, l, 12), Gauche);
 
-        var basse = h - 1;
-        var hauteurMax = basse - 29;
+        var basse = (int)h - 1;  // ligne du bas de l'histogramme
+        var sommet = 27;         // premiere ligne qu'il peut occuper
+        var hauteurMax = basse - sommet + 1;
 
-        if (m.Onde is { } onde && hauteurMax > 1)
+        var onde = m.Onde;
+        var cases = onde?.NombreDeCases ?? (int)(l / PasGrille);
+        var jusqua = (int)(Math.Clamp(m.Avancement ?? 0, 0, 1) * cases);
+
+        for (var i = 0; i < cases; i++)
         {
-            var pas = l / onde.NombreDeCases;
-            var epaisseur = Math.Max(1, pas - 1);
-            for (var i = 0; i < onde.NombreDeCases; i++)
-            {
-                if (onde.Hauteur(i) is not { } niveau) continue;
-                var hb = (float)Math.Max(1, niveau * hauteurMax);
-                g.FillRectangle(_blanc, i * pas, basse - hb, epaisseur, hb);
-            }
-        }
+            var x = i * PasGrille;
+            if (x >= l) break;
 
-        // Ligne de base : pleine sur la partie ecoutee, pointillee sur le reste.
-        var position = (float)(l * Math.Clamp(m.Avancement ?? 0, 0, 1));
-        if (position >= 1) g.DrawLine(_trait, 0, basse, position, basse);
-        for (var x = position; x < l; x += 3) g.FillRectangle(_blanc, x, basse, 1, 1);
+            var niveau = onde?.Hauteur(i);
+            if (niveau is null)
+            {
+                // Pas encore entendu : une colonne sur deux, reduite au pixel du
+                // bas, pour montrer ce qui reste du morceau sans le confondre
+                // avec un passage silencieux.
+                if (i > jusqua && i % 2 == 0) g.FillRectangle(_blanc, x, basse, 1, 1);
+                continue;
+            }
+
+            // Colonne pleine : sur un ecran de cette taille, c'est ce qui se voit
+            // le mieux. Toujours au moins un pixel, pour garder la ligne de base.
+            var hauteur = Math.Max(1, (int)Math.Round(niveau.Value * hauteurMax));
+            g.FillRectangle(_blanc, x, basse - hauteur + 1, 1, hauteur);
+        }
     }
 
     /// <summary>Tout centre, barre epaisse en bas. Le titre defile s'il deborde.</summary>

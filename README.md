@@ -29,6 +29,14 @@ GameSense API.
   level into buckets mapped to the playback position. The boundary between drawn
   and empty bars is the progress indicator.
 
+  The scale adapts at **both ends**. Tracking only the loudest level is not
+  enough: the gap between a verse and a chorus is small in absolute terms, so
+  every bar ends up crammed at the top. Following the quietest level as well
+  spreads the range the track actually uses over the full height. Each bucket
+  also stores the *average* level rather than the peak — over several seconds of
+  music the peak is almost always near the track maximum, which would flatten
+  everything.
+
 ![Layouts](docs/styles-musique.png)
 - **OLED protection** — the screen goes black when the machine is idle, and the
   whole drawing shifts by a few pixels on a 25-position cycle so no pixel stays lit
