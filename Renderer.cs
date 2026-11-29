@@ -12,11 +12,14 @@ public readonly record struct Decalage(int X, int Y)
 }
 
 /// <summary>Dessine les pages et les convertit au format attendu par l'ecran : 1 bit par pixel.</summary>
-public sealed class Rendu : IDisposable
+public sealed partial class Rendu : IDisposable
 {
     private readonly Font _etiquette = new("Segoe UI", 10, FontStyle.Bold, GraphicsUnit.Pixel);
     private readonly Font _valeur = new("Segoe UI", 25, FontStyle.Bold, GraphicsUnit.Pixel);
     private readonly Font _moyen = new("Segoe UI", 14, FontStyle.Bold, GraphicsUnit.Pixel);
+
+    /// <summary>Pour un titre reparti sur deux lignes : deux lignes de 14 px ne tiendraient pas.</summary>
+    private readonly Font _enroule = new("Segoe UI", 13, FontStyle.Bold, GraphicsUnit.Pixel);
     private readonly Font _petit = new("Segoe UI", 11, FontStyle.Regular, GraphicsUnit.Pixel);
     private readonly SolidBrush _blanc = new(Color.White);
     private readonly Pen _trait = new(Color.White, 1);
@@ -49,12 +52,6 @@ public sealed class Rendu : IDisposable
     private readonly Graphics _mesure;
 
     public Rendu() => _mesure = Graphics.FromImage(_pourMesure);
-
-    /// <summary>Largeur qu'occuperait ce titre, en pixels. Sert a calibrer le defilement.</summary>
-    public float LargeurTitre(string titre) => _mesure.MeasureString(titre, _moyen).Width;
-
-    /// <summary>Blanc insere entre les deux copies d'un titre qui defile.</summary>
-    public const float EspaceDefilement = 28f;
 
     private Graphics Toile(Bitmap bmp, Decalage d)
     {
@@ -137,72 +134,6 @@ public sealed class Rendu : IDisposable
         g.DrawString(Ent(watts) + "W", _moyen, _blanc, new RectangleF(68, y, 54, hauteur), Droite);
     }
 
-    /// <summary>
-    /// Ecran du GameDAC. Le titre defile s'il est trop long ; defilement est une
-    /// position en pixels, calculee a partir du temps ecoule, donc independante
-    /// de la cadence de rafraichissement.
-    /// </summary>
-    public Bitmap PageMusique(string titre, string artiste, float defilement, Decalage d,
-        bool fige = false, double? avancement = null)
-    {
-        var bmp = new Bitmap(128, 52, PixelFormat.Format32bppArgb);
-        using var g = Toile(bmp, d);
-        var l = LargeurUtile;
-
-        g.DrawString("♪", _moyen, _blanc, new RectangleF(0, 0, 14, 16), Gauche);
-        g.DrawString("Lecture", _petit, _blanc, new RectangleF(13, 0, l - 13, 16), Gauche);
-        BarreAvancement(g, l, avancement);
-
-        var largeurTitre = g.MeasureString(titre, _moyen).Width;
-        if (largeurTitre <= l)
-        {
-            g.DrawString(titre, _moyen, _blanc, new RectangleF(0, 19, l, 16), Gauche);
-        }
-        else if (fige)
-        {
-            // Image finale : plus personne ne redessine, il faut donc que le titre
-            // tienne tel quel. On le coupe proprement plutot que de le laisser deborder.
-            g.DrawString(Tronquer(g, titre, l), _moyen, _blanc, new RectangleF(0, 19, l, 16), Gauche);
-        }
-        else
-        {
-            // Deux copies espacees d'un blanc : quand la premiere sort, la seconde entre.
-            var cycle = largeurTitre + EspaceDefilement;
-            var x = -(defilement % cycle);
-            g.DrawString(titre, _moyen, _blanc, new RectangleF(x, 19, cycle * 2, 16), Gauche);
-            g.DrawString(titre, _moyen, _blanc, new RectangleF(x + cycle, 19, cycle * 2, 16), Gauche);
-        }
-
-        g.DrawString(artiste, _petit, _blanc, new RectangleF(0, 35, l, 14), Gauche);
-        return bmp;
-    }
-
-    /// <summary>
-    /// La ligne de separation sert aussi de barre d'avancement : un rail fin sur
-    /// toute la largeur, et un segment epais pour la partie ecoulee. Si la source
-    /// ne publie pas sa duree, on retombe sur un simple trait.
-    /// </summary>
-    private void BarreAvancement(Graphics g, float largeur, double? avancement)
-    {
-        g.DrawLine(_trait, 0, 18, largeur, 18);
-        if (avancement is null) return;
-
-        var remplie = (float)(largeur * Math.Clamp(avancement.Value, 0, 1));
-        if (remplie >= 1) g.FillRectangle(_blanc, 0, 15, remplie, 4);
-    }
-
-    /// <summary>Coupe un texte trop long et le termine par des points de suspension.</summary>
-    private string Tronquer(Graphics g, string texte, float largeurMax)
-    {
-        if (g.MeasureString(texte, _moyen).Width <= largeurMax) return texte;
-        for (var n = texte.Length - 1; n > 0; n--)
-        {
-            var essai = texte[..n].TrimEnd() + "…";
-            if (g.MeasureString(essai, _moyen).Width <= largeurMax) return essai;
-        }
-        return "…";
-    }
-
     public static Bitmap PageNoire(int hauteur) => new(128, hauteur, PixelFormat.Format32bppArgb);
 
     /// <summary>
@@ -257,6 +188,7 @@ public sealed class Rendu : IDisposable
         _etiquette.Dispose();
         _valeur.Dispose();
         _moyen.Dispose();
+        _enroule.Dispose();
         _petit.Dispose();
         _blanc.Dispose();
         _trait.Dispose();

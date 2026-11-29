@@ -30,14 +30,35 @@ public sealed class Musique
     {
         get
         {
-            var duree = (_fin - _debut).TotalSeconds;
-            if (duree <= 0) return null;
-
-            var ecoule = (_position - _debut).TotalSeconds;
-            if (EnLecture) ecoule += (DateTimeOffset.Now - _majLe).TotalSeconds;
-            return Math.Clamp(ecoule / duree, 0, 1);
+            var duree = Duree?.TotalSeconds ?? 0;
+            return duree <= 0 ? null : Math.Clamp(Ecoule!.Value.TotalSeconds / duree, 0, 1);
         }
     }
+
+    /// <summary>Duree totale du morceau, ou null si la source ne la publie pas.</summary>
+    public TimeSpan? Duree
+    {
+        get
+        {
+            var d = _fin - _debut;
+            return d.TotalSeconds > 0 ? d : null;
+        }
+    }
+
+    /// <summary>Temps ecoule, extrapole entre deux rapports de Windows.</summary>
+    public TimeSpan? Ecoule
+    {
+        get
+        {
+            if (Duree is not { } duree) return null;
+            var ecoule = _position - _debut;
+            if (EnLecture) ecoule += DateTimeOffset.Now - _majLe;
+            return TimeSpan.FromSeconds(Math.Clamp(ecoule.TotalSeconds, 0, duree.TotalSeconds));
+        }
+    }
+
+    /// <summary>Tout ce que l'ecran a besoin de savoir, en une fois.</summary>
+    public InfoMusique Info => new(Titre, Artiste, Avancement, Ecoule, Duree);
 
     public void Initialiser()
     {

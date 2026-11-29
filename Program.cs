@@ -46,6 +46,8 @@ internal sealed class Contexte : ApplicationContext
     private readonly GameSense _gs = new();
     private readonly Rendu _rendu = new();
     private readonly Musique _musique = new();
+    private readonly NiveauAudio _niveau = new();
+    private readonly Histogramme _onde = new(Rendu.CasesOnde);
     private readonly NotifyIcon _icone;
     private readonly System.Windows.Forms.Timer _minuteur;
     private readonly System.Windows.Forms.Timer _minuteurMusique;
@@ -64,6 +66,7 @@ internal sealed class Contexte : ApplicationContext
     private double _defilementDebut;
     private double _defilementDuree;
     private double _dernierEnvoi = double.NegativeInfinity;
+    private string _dernierEchecDac = "";
 
     public Contexte()
     {
@@ -80,7 +83,7 @@ internal sealed class Contexte : ApplicationContext
         var enregistre = _gs.Enregistrer();
         Program.Journaliser(enregistre
             ? $"Enregistre aupres de GameSense sur {_gs.Adresse} - decalage : {_decalage.NombrePositions} positions, cycle de {_decalage.DureeCycle.TotalMinutes:0} min"
-            : "Echec de l'enregistrement GameSense : SteelSeries Engine tourne-t-il ?");
+            : $"Echec de l'enregistrement GameSense. {_gs.DernierDetail}");
 
         _icone = new NotifyIcon
         {
@@ -263,6 +266,13 @@ internal sealed class Contexte : ApplicationContext
         }
 
         var titre = _musique.Titre;
+
+        // L'echantillonnage tourne a la cadence de ce minuteur, independamment
+        // de la cadence d'affichage : l'histogramme se remplit en continu meme
+        // quand on n'ecrit sur l'ecran que toutes les quelques secondes.
+        if (_musique.EnLecture && _musique.Avancement is { } ou && _niveau.Crete() is { } crete)
+            _onde.Enregistrer(ou, crete);
+
         if (!_musique.EnLecture || titre.Length == 0)
         {
             // Plus de musique : l'ecran revient entierement a l'appareil.
@@ -280,11 +290,18 @@ internal sealed class Contexte : ApplicationContext
                 {
                     // On ne retient PAS le titre : sans cela, un echec passager
                     // condamnerait ce morceau a ne jamais s'afficher.
-                    Program.Journaliser("Impossible de prendre la main sur le GameDAC.");
+                    var detail = _gs.DernierDetail;
+                    if (detail != _dernierEchecDac)
+                    {
+                        _dernierEchecDac = detail;
+                        Program.Journaliser($"Prise en main du GameDAC impossible. {detail}");
+                    }
                     return;
                 }
+                _dernierEchecDac = "";
             }
             _titreAffiche = titre;
+            _onde.Reinitialiser(); // l'histogramme appartient au morceau
 
             var largeur = _rendu.LargeurTitre(titre);
             if (largeur > _rendu.LargeurUtile && _config.VitesseDefilementPxParSeconde > 0)
@@ -332,7 +349,9 @@ internal sealed class Contexte : ApplicationContext
     {
         _dernierEnvoi = _chrono.Elapsed.TotalSeconds;
         using var image = _rendu.PageMusique(
-            titre, _musique.Artiste, defilement, _decalage.Courant(), fige, _musique.Avancement);
+            _config.StyleMusique,
+            _musique.Info with { Titre = titre, Onde = _onde },
+            defilement, _decalage.Courant(), fige);
         _gs.EnvoyerImage(GameSense.EvtGameDac, Rendu.Empaqueter(image), 128, 52);
     }
 
@@ -360,6 +379,7 @@ internal sealed class Contexte : ApplicationContext
         _icone.Dispose();
         _rendu.Dispose();
         _capteurs.Dispose();
+        _niveau.Dispose();
         _gs.Dispose();
         ExitThread();
     }

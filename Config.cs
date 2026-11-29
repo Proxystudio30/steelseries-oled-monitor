@@ -55,6 +55,13 @@ public sealed class Config
     public bool MusiqueSurGameDac { get; set; } = true;
 
     /// <summary>
+    /// Mise en forme de l'ecran du GameDAC. Valeurs possibles :
+    /// Onde, Titre, Centre, Compteur, Laterale, Geant.
+    /// Lancer OledMonitor.exe --apercu pour toutes les voir en image.
+    /// </summary>
+    public string StyleMusique { get; set; } = "Onde";
+
+    /// <summary>
     /// Garde-fou sur la phase de defilement, en secondes. La duree reelle est
     /// calculee pour que le titre passe une fois en entier ; cette valeur ne sert
     /// qu'a borner un titre aberrant. Ne la baisser que pour ecourter volontairement.

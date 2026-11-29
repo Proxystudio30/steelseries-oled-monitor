@@ -39,13 +39,23 @@ internal static class Apercu
         Ecrire(dossier, "2-temperatures-repos", rendu.PageTemperatures(repos, Decalage.Zero));
         Ecrire(dossier, "3-ventilateurs", rendu.PageVentilateurs(repos, cfg, Decalage.Zero));
         Ecrire(dossier, "4-charges", rendu.PageCharges(charge, Decalage.Zero));
-        Ecrire(dossier, "5-musique-courte", rendu.PageMusique(
-            "Nightcall", "Kavinsky", 0, Decalage.Zero, fige: true, avancement: 0.37));
-        Ecrire(dossier, "6-musique-defilement", rendu.PageMusique(
-            "Tous les memes - version longue", "Stromae", 34, Decalage.Zero));
-        // L'image qui reste a l'ecran une fois le defilement termine.
-        Ecrire(dossier, "6b-musique-figee", rendu.PageMusique(
-            "Tous les memes - version longue", "Stromae", 0, Decalage.Zero, fige: true, avancement: 0.72));
+        // Toutes les mises en forme du GameDAC, avec un titre court puis un titre long.
+        var courte = new InfoMusique("Nightcall", "Kavinsky", 0.37,
+            TimeSpan.FromSeconds(154), TimeSpan.FromSeconds(258));
+        var longue = new InfoMusique("Tous les memes - version longue", "Stromae", 0.72,
+            TimeSpan.FromSeconds(212), TimeSpan.FromSeconds(295));
+
+        courte = courte with { Onde = OndeFactice(0.37) };
+        longue = longue with { Onde = OndeFactice(0.72) };
+
+        foreach (var style in Rendu.StylesMusique)
+        {
+            Ecrire(dossier, $"musique-{style}-court",
+                rendu.PageMusique(style, courte, 0, Decalage.Zero, fige: true));
+            Ecrire(dossier, $"musique-{style}-long",
+                rendu.PageMusique(style, longue, 0, Decalage.Zero, fige: true));
+        }
+        PlancheMusique(dossier, rendu, courte, longue);
 
         // Les deux extremes du decalage : si rien n'est rogne ici, rien ne le sera jamais.
         var a = cfg.AmplitudeDecalage;
@@ -55,6 +65,79 @@ internal static class Apercu
         var d = new DecalageOled(cfg.AmplitudeDecalage, cfg.PeriodeDecalageSecondes);
         Console.WriteLine($"Apercus ecrits dans {dossier}");
         Console.WriteLine($"Decalage : {d.NombrePositions} positions, cycle complet en {d.DureeCycle.TotalMinutes:0} minutes.");
+    }
+
+    /// <summary>
+    /// Planche de contact : toutes les mises en forme du GameDAC cote a cote,
+    /// avec un titre court et un titre long, pour pouvoir choisir d'un coup d'oeil.
+    /// </summary>
+    /// <summary>
+    /// Un histogramme plausible pour l'apercu, rempli jusqu'a l'avancement donne.
+    /// A l'usage, il se remplit avec le son reellement joue.
+    /// </summary>
+    private static Histogramme OndeFactice(double avancement)
+    {
+        var onde = new Histogramme(Rendu.CasesOnde);
+        var alea = new Random(7);
+        var jusqua = (int)(avancement * Rendu.CasesOnde);
+        for (var i = 0; i < jusqua; i++)
+        {
+            // Un couplet plus calme, un refrain plus fort, et du relief par-dessus.
+            var structure = 0.45 + 0.35 * Math.Sin(i / 7.0);
+            var relief = alea.NextDouble() * 0.3;
+            onde.Enregistrer((i + 0.5) / Rendu.CasesOnde, (float)Math.Clamp(structure + relief, 0.05, 1));
+        }
+        return onde;
+    }
+
+    private static void PlancheMusique(string dossier, Rendu rendu, InfoMusique courte, InfoMusique longue)
+    {
+        const int zoom = 3;
+        const int largeurTuile = 128 * zoom;
+        const int hauteurTuile = 52 * zoom;
+        const int colonneTexte = 132;
+        const int marge = 18;
+        const int enTete = 44;
+
+        var styles = Rendu.StylesMusique;
+        var largeur = colonneTexte + 2 * largeurTuile + 4 * marge;
+        var hauteur = enTete + styles.Length * (hauteurTuile + marge) + marge;
+
+        using var planche = new Bitmap(largeur, hauteur, PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(planche);
+        g.Clear(Color.FromArgb(18, 18, 22));
+        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+        using var policeNom = new Font("Segoe UI", 15, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var policeTitre = new Font("Segoe UI", 14, FontStyle.Regular, GraphicsUnit.Pixel);
+        using var encre = new SolidBrush(Color.White);
+        using var encrePale = new SolidBrush(Color.FromArgb(150, 150, 160));
+
+        g.DrawString("Mises en forme du GameDAC (128x52)", policeNom, encre, marge, 14);
+        g.DrawString("titre court", policeTitre, encrePale, colonneTexte + 2 * marge, enTete - 18);
+        g.DrawString("titre long", policeTitre, encrePale,
+            colonneTexte + 3 * marge + largeurTuile, enTete - 18);
+
+        for (var i = 0; i < styles.Length; i++)
+        {
+            var y = enTete + i * (hauteurTuile + marge);
+            g.DrawString(styles[i], policeNom, encre, marge, y + hauteurTuile / 2f - 10);
+
+            Coller(g, rendu, styles[i], courte, colonneTexte + 2 * marge, y, zoom);
+            Coller(g, rendu, styles[i], longue, colonneTexte + 3 * marge + largeurTuile, y, zoom);
+        }
+
+        planche.Save(Path.Combine(dossier, "0-planche-musique.png"), ImageFormat.Png);
+    }
+
+    private static void Coller(Graphics g, Rendu rendu, string style, InfoMusique info, int x, int y, int zoom)
+    {
+        using var page = rendu.PageMusique(style, info, 0, Decalage.Zero, fige: true);
+        var bits = Rendu.Empaqueter(page);
+        using var relu = Depaqueter(bits, page.Width, page.Height);
+        g.DrawImage(relu, x, y, page.Width * zoom, page.Height * zoom);
     }
 
     private static void Ecrire(string dossier, string nom, Bitmap bmp)

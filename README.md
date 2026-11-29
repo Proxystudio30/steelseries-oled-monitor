@@ -23,8 +23,13 @@ GameSense API.
 
 - **Keyboard screen (128×40)** — rotates between three pages: CPU/GPU temperatures
   in large digits, fan speeds, and load + power draw.
-- **GameDAC screen (128×52)** — the current track, with the separator line doubling
-  as a progress bar.
+- **GameDAC screen (128×52)** — the current track, in one of six layouts. The
+  default draws a histogram of the track that **reveals itself as the song plays**:
+  a track's waveform cannot be known ahead of time, so the app records the output
+  level into buckets mapped to the playback position. The boundary between drawn
+  and empty bars is the progress indicator.
+
+![Layouts](docs/styles-musique.png)
 - **OLED protection** — the screen goes black when the machine is idle, and the
   whole drawing shifts by a few pixels on a 25-position cycle so no pixel stays lit
   in the same place.
@@ -49,6 +54,12 @@ refresh every few seconds advances the progress bar and takes the screen back if
 you left it on the menu. When playback stops, the event binding is removed
 entirely — and note that **stopping sends is not enough**: as long as the binding
 exists, SteelSeries keeps your last frame on screen.
+
+**Two timeouts, not one.** `game_event` only forwards a frame and answers in
+milliseconds, but `game_metadata` and `bind_game_event` make SteelSeries write to
+its database and can take several seconds right after logon. A single short
+timeout makes registration fail silently at startup while everything looks fine
+afterwards. This app uses 2 s for frames and 10 s for registration.
 
 The same applies to any generic `screened` handler: it targets *every* connected
 screen at once. That is why SteelSeries' own NowPlaying integration shows up on
@@ -112,6 +123,7 @@ everything LibreHardwareMonitor can see on your machine.
 | `PeriodeDecalageSecondes` | 90 | Seconds between shifts |
 | `AmplitudeDecalage` | 2 | Shift range in pixels, also the margin reserved for it |
 | `MusiqueSurGameDac` | true | Now-playing on the GameDAC |
+| `StyleMusique` | `Onde` | Layout: `Onde`, `Titre`, `Centre`, `Compteur`, `Laterale`, `Geant` |
 | `IntervalleMusiqueMs` | 100 | Redraw period during a scrolling pass |
 | `VitesseDefilementPxParSeconde` | 26 | Scroll speed, `0` for a single static frame per track |
 | `DefilementContinu` | false | Scroll forever — **keeps the DAC menu unreachable** |
@@ -129,8 +141,20 @@ The fan defaults match a Nuvoton NCT6687D (MSI B650). On another board, open
 single click, so a lower threshold would wake the screen constantly. If your CPU
 idles cooler, lower it.
 
+## What it reads from your machine
+
+Hardware sensors, the title and artist Windows already exposes to any media
+client, and the **peak output level** of the default audio device — a single
+number between 0 and 1, read from the meter Windows maintains anyway. No audio is
+captured, recorded or transmitted, and nothing leaves the machine: every request
+goes to `127.0.0.1`.
+
+`config.json`, `capteurs.txt` and `journal.txt` stay local and are git-ignored.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
 
-LibreHardwareMonitorLib is MPL-2.0 and is consumed as an unmodified NuGet package.
+Dependencies, both consumed as unmodified NuGet packages:
+[LibreHardwareMonitorLib](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)
+(MPL-2.0) and [NAudio.Wasapi](https://github.com/naudio/NAudio) (MIT).

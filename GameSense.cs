@@ -48,10 +48,23 @@ public sealed class GameSense : IDisposable
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         "SteelSeries", "SteelSeries Engine 3", "coreProps.json");
 
-    // Court : le serveur est sur la machine. Si l'on ne repond pas en deux
-    // secondes, c'est qu'il ne repondra pas, et ces appels bloquent le fil
-    // d'execution de l'interface.
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(2) };
+    // Le delai est fixe par appel, pas globalement : les deux familles de
+    // requetes n'ont rien a voir.
+    private readonly HttpClient _http = new() { Timeout = Timeout.InfiniteTimeSpan };
+
+    /// <summary>
+    /// Envoi d'une image. Le serveur est sur la machine et ne fait que
+    /// retransmettre : au-dela, c'est qu'il ne repondra pas, et l'appel bloque
+    /// le fil d'execution de l'interface.
+    /// </summary>
+    private static readonly TimeSpan DelaiImage = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Inscription et liaison d'evenements. SteelSeries ecrit dans sa base de
+    /// donnees : c'est lent, surtout juste apres l'ouverture de session. Ces
+    /// appels sont rares, ils peuvent attendre.
+    /// </summary>
+    private static readonly TimeSpan DelaiInscription = TimeSpan.FromSeconds(10);
     private string _base = "";
     private DateTime _pasAvant = DateTime.MinValue;
 
@@ -82,19 +95,46 @@ public sealed class GameSense : IDisposable
         }
     }
 
-    private bool Poster(string route, string json)
+    /// <summary>
+    /// Detail du dernier echec : route, code HTTP et reponse du serveur. Sans
+    /// cela, un refus de l'API est indiscernable d'un Engine absent, et on
+    /// cherche la panne du mauvais cote.
+    /// </summary>
+    public string DernierDetail { get; private set; } = "";
+
+    private bool Poster(string route, string json, TimeSpan delai)
     {
-        if (DateTime.UtcNow < _pasAvant) return false;
-        if (_base.Length == 0 && !LireAdresse()) return false;
+        if (DateTime.UtcNow < _pasAvant)
+        {
+            DernierDetail = $"{route} : en attente apres un echec precedent";
+            return false;
+        }
+        if (_base.Length == 0 && !LireAdresse())
+        {
+            DernierDetail = $"{route} : adresse introuvable dans coreProps.json";
+            return false;
+        }
+
         try
         {
             using var contenu = new StringContent(json, Encoding.UTF8, "application/json");
-            using var reponse = _http.PostAsync($"{_base}/{route}", contenu).GetAwaiter().GetResult();
-            if (reponse.IsSuccessStatusCode) return true;
+            using var annulation = new CancellationTokenSource(delai);
+            using var reponse = _http
+                .PostAsync($"{_base}/{route}", contenu, annulation.Token)
+                .GetAwaiter().GetResult();
+            if (reponse.IsSuccessStatusCode)
+            {
+                DernierDetail = "";
+                return true;
+            }
+
+            var corps = reponse.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            if (corps.Length > 300) corps = corps[..300];
+            DernierDetail = $"{route} : HTTP {(int)reponse.StatusCode} {corps}";
         }
-        catch
+        catch (Exception ex)
         {
-            // Engine absent, arrete ou en cours de redemarrage.
+            DernierDetail = $"{route} : {ex.GetBaseException().Message}";
         }
 
         _pasAvant = DateTime.UtcNow + PauseApresEchec;
@@ -120,7 +160,7 @@ public sealed class GameSense : IDisposable
             developer = "OledMonitor",
             deinitialize_timer_length_ms = 15000,
         });
-        if (!Poster("game_metadata", meta)) return false;
+        if (!Poster("game_metadata", meta, DelaiInscription)) return false;
 
         return LierEcran(EvtClavier, 128, 40);
     }
@@ -133,7 +173,7 @@ public sealed class GameSense : IDisposable
     /// tant que la liaison existe, la derniere image reste affichee.
     /// </summary>
     public void FermerGameDac() =>
-        Poster("remove_game_event", $"{{\"game\":\"{Jeu}\",\"event\":\"{EvtGameDac}\"}}");
+        Poster("remove_game_event", $"{{\"game\":\"{Jeu}\",\"event\":\"{EvtGameDac}\"}}", DelaiInscription);
 
     /// <summary>
     /// Lie un evenement a un handler d'ecran en mode image. L'image par defaut est
@@ -150,7 +190,7 @@ public sealed class GameSense : IDisposable
                     $"screened-{largeur}x{hauteur}", "one", "screen",
                     new[] { new Trame(false, noir) }),
             });
-        return Poster("bind_game_event", JsonSerializer.Serialize(liaison));
+        return Poster("bind_game_event", JsonSerializer.Serialize(liaison), DelaiInscription);
     }
 
     /// <summary>Envoie une image deja empaquetee en 1 bit par pixel.</summary>
@@ -166,13 +206,13 @@ public sealed class GameSense : IDisposable
             sb.Append(bits[i]);
         }
         sb.Append("]}}}");
-        return Poster("game_event", sb.ToString());
+        return Poster("game_event", sb.ToString(), DelaiImage);
     }
 
-    public void Battement() => Poster("game_heartbeat", $"{{\"game\":\"{Jeu}\"}}");
+    public void Battement() => Poster("game_heartbeat", $"{{\"game\":\"{Jeu}\"}}", DelaiImage);
 
     /// <summary>Retire l'application : SteelSeries reprend la main sur les ecrans.</summary>
-    public void Retirer() => Poster("remove_game", $"{{\"game\":\"{Jeu}\"}}");
+    public void Retirer() => Poster("remove_game", $"{{\"game\":\"{Jeu}\"}}", DelaiInscription);
 
     public void Dispose() => _http.Dispose();
 }
