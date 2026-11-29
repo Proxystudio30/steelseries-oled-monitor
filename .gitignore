@@ -1,0 +1,14 @@
+# Build
+bin/
+obj/
+publish/
+
+# Fichiers produits a l'execution : ils decrivent la machine de l'utilisateur
+config.json
+capteurs.txt
+journal.txt
+apercu/
+
+# Divers
+*.user
+.vs/

@@ -1,0 +1,366 @@
+using System.Diagnostics;
+using System.Drawing;
+
+namespace OledMonitor;
+
+internal static class Program
+{
+    private static readonly string Dossier = AppContext.BaseDirectory;
+
+    internal static string FichierConfig => Path.Combine(Dossier, "config.json");
+    internal static string FichierInventaire => Path.Combine(Dossier, "capteurs.txt");
+    private static readonly string CheminJournal = Path.Combine(Dossier, "journal.txt");
+
+    [STAThread]
+    private static void Main(string[] args)
+    {
+        if (args.Contains("--apercu"))
+        {
+            Apercu.Generer(Path.Combine(Dossier, "apercu"));
+            return;
+        }
+
+        using var unique = new Mutex(true, "OledMonitor_instance_unique", out var premier);
+        if (!premier) return;
+
+        ApplicationConfiguration.Initialize();
+        Application.Run(new Contexte());
+    }
+
+    internal static void Journaliser(string message)
+    {
+        try
+        {
+            File.AppendAllText(CheminJournal, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {message}{Environment.NewLine}");
+        }
+        catch { /* le journal ne doit jamais faire tomber l'application */ }
+    }
+}
+
+/// <summary>Application sans fenetre : une icone dans la zone de notification et deux boucles de rafraichissement.</summary>
+internal sealed class Contexte : ApplicationContext
+{
+    private Config _config;
+    private DecalageOled _decalage;
+    private readonly Capteurs _capteurs;
+    private readonly GameSense _gs = new();
+    private readonly Rendu _rendu = new();
+    private readonly Musique _musique = new();
+    private readonly NotifyIcon _icone;
+    private readonly System.Windows.Forms.Timer _minuteur;
+    private readonly System.Windows.Forms.Timer _minuteurMusique;
+    private readonly Stopwatch _chrono = Stopwatch.StartNew();
+
+    private DateTime _dateConfig;
+    private bool _enPause;
+    private DateTime _derniereActivite = DateTime.Now;
+    private bool _ecranAllume = true;
+    private bool _elevationSignalee;
+
+    // Etat de l'affichage sur le GameDAC.
+    private string _titreAffiche = "";
+    private bool _lieGameDac;
+    private bool _defilementActif;
+    private double _defilementDebut;
+    private double _defilementDuree;
+    private double _dernierEnvoi = double.NegativeInfinity;
+
+    public Contexte()
+    {
+        _config = Config.Charger(Program.FichierConfig);
+        _dateConfig = DateConfig();
+        _decalage = new DecalageOled(_config.AmplitudeDecalage, _config.PeriodeDecalageSecondes);
+        _rendu.Marge = Math.Max(0, _config.AmplitudeDecalage);
+
+        _capteurs = new Capteurs(_config);
+        _musique.Initialiser();
+
+        try { _capteurs.EcrireInventaire(Program.FichierInventaire); } catch { }
+
+        var enregistre = _gs.Enregistrer();
+        Program.Journaliser(enregistre
+            ? $"Enregistre aupres de GameSense sur {_gs.Adresse} - decalage : {_decalage.NombrePositions} positions, cycle de {_decalage.DureeCycle.TotalMinutes:0} min"
+            : "Echec de l'enregistrement GameSense : SteelSeries Engine tourne-t-il ?");
+
+        _icone = new NotifyIcon
+        {
+            Icon = SystemIcons.Information,
+            Visible = true,
+            Text = "OledMonitor",
+            ContextMenuStrip = ConstruireMenu(),
+        };
+
+        _minuteur = new System.Windows.Forms.Timer { Interval = Math.Max(250, _config.IntervalleMs) };
+        _minuteur.Tick += (_, _) => Battre();
+        _minuteur.Start();
+
+        // Boucle separee et beaucoup plus rapide pour le GameDAC : c'est elle qui
+        // rend le defilement du titre fluide, sans multiplier les lectures de capteurs.
+        _minuteurMusique = new System.Windows.Forms.Timer { Interval = Math.Max(40, _config.IntervalleMusiqueMs) };
+        _minuteurMusique.Tick += (_, _) => RythmerMusique();
+        if (_config.MusiqueSurGameDac) _minuteurMusique.Start();
+    }
+
+    private static DateTime DateConfig()
+    {
+        try { return File.GetLastWriteTimeUtc(Program.FichierConfig); }
+        catch { return DateTime.MinValue; }
+    }
+
+    private ContextMenuStrip ConstruireMenu()
+    {
+        var menu = new ContextMenuStrip();
+        var pause = new ToolStripMenuItem("Mettre en pause");
+        pause.Click += (_, _) =>
+        {
+            _enPause = !_enPause;
+            pause.Text = _enPause ? "Reprendre" : "Mettre en pause";
+            if (_enPause) Eteindre();
+        };
+        menu.Items.Add(pause);
+        menu.Items.Add("Afficher le titre sur le GameDAC", null, (_, _) =>
+        {
+            // On oublie le titre courant : le prochain tour le traitera comme un nouveau.
+            _titreAffiche = "";
+        });
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Ouvrir config.json", null, (_, _) => Ouvrir(Program.FichierConfig));
+        menu.Items.Add("Voir les capteurs detectes", null, (_, _) =>
+        {
+            try { _capteurs.EcrireInventaire(Program.FichierInventaire); } catch { }
+            Ouvrir(Program.FichierInventaire);
+        });
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Quitter", null, (_, _) => Quitter());
+        return menu;
+    }
+
+    private static void Ouvrir(string chemin)
+    {
+        try { Process.Start(new ProcessStartInfo(chemin) { UseShellExecute = true }); } catch { }
+    }
+
+    /// <summary>Relit config.json s'il a change, pour eviter d'avoir a redemarrer.</summary>
+    private void RechargerConfigSiBesoin()
+    {
+        var date = DateConfig();
+        if (date == _dateConfig) return;
+        try
+        {
+            _config = Config.Charger(Program.FichierConfig);
+            // Charger reecrit le fichier : on relit la date APRES, sinon on
+            // rechargerait en boucle a chaque tour.
+            _dateConfig = DateConfig();
+            _decalage = new DecalageOled(_config.AmplitudeDecalage, _config.PeriodeDecalageSecondes);
+            _rendu.Marge = Math.Max(0, _config.AmplitudeDecalage);
+            _minuteur.Interval = Math.Max(250, _config.IntervalleMs);
+            _minuteurMusique.Interval = Math.Max(40, _config.IntervalleMusiqueMs);
+            if (_config.MusiqueSurGameDac)
+            {
+                _minuteurMusique.Start();
+            }
+            else
+            {
+                _minuteurMusique.Stop();
+                if (_lieGameDac) RelacherGameDac();
+            }
+            Program.Journaliser("config.json recharge.");
+        }
+        catch (Exception ex)
+        {
+            _dateConfig = date;
+            Program.Journaliser($"config.json illisible, anciens reglages conserves : {ex.Message}");
+        }
+    }
+
+    private void Battre()
+    {
+        // La relecture passe AVANT la pause : sinon une modification de
+        // config.json resterait sans effet tant que l'application est en pause.
+        RechargerConfigSiBesoin();
+        if (_enPause) return;
+
+        Releve releve;
+        try
+        {
+            releve = _capteurs.Lire();
+        }
+        catch (Exception ex)
+        {
+            Program.Journaliser($"Lecture des capteurs impossible : {ex.Message}");
+            return;
+        }
+
+        if (!releve.CpuLisible && !_elevationSignalee)
+        {
+            _elevationSignalee = true;
+            Program.Journaliser("Temperature CPU illisible : l'application doit tourner en administrateur.");
+            _icone.Text = "OledMonitor - a lancer en administrateur";
+        }
+
+        _musique.Rafraichir();
+
+        // --- Faut-il allumer l'ecran du clavier ? ---
+        var enCharge =
+            releve.TempCpu >= _config.SeuilCpuC ||
+            releve.TempGpu >= _config.SeuilGpuC ||
+            releve.ChargeCpu >= _config.SeuilChargePct ||
+            releve.ChargeGpu >= _config.SeuilChargePct;
+
+        if (enCharge) _derniereActivite = DateTime.Now;
+        var reposDepuis = (DateTime.Now - _derniereActivite).TotalSeconds;
+        var doitAllumer = !_config.EteindreAuRepos || reposDepuis < _config.DelaiExtinctionSecondes;
+
+        if (!doitAllumer)
+        {
+            if (_ecranAllume) Eteindre();
+            _gs.Battement();
+            return;
+        }
+        _ecranAllume = true;
+
+        var d = _decalage.Courant();
+        var pages = _config.Pages.Count > 0 ? _config.Pages : new List<string> { "Temperatures" };
+        var index = _config.RotationPageSecondes > 0
+            ? (int)(_chrono.Elapsed.TotalSeconds / _config.RotationPageSecondes) % pages.Count
+            : 0;
+
+        using var image = pages[index] switch
+        {
+            "Ventilateurs" => _rendu.PageVentilateurs(releve, _config, d),
+            "Charges" => _rendu.PageCharges(releve, d),
+            _ => _rendu.PageTemperatures(releve, d),
+        };
+
+        if (!_gs.EnvoyerImage(GameSense.EvtClavier, Rendu.Empaqueter(image), 128, 40))
+        {
+            // Engine a peut-etre redemarre : son port change a chaque fois.
+            if (_gs.LireAdresse()) _gs.Enregistrer();
+        }
+
+        _icone.Text = $"CPU {Fmt(releve.TempCpu)}  GPU {Fmt(releve.TempGpu)}";
+    }
+
+    private static string Fmt(double? v) => v is null ? "--" : $"{(int)Math.Round(v.Value)}°";
+
+    /// <summary>
+    /// Pilote l'ecran du GameDAC.
+    ///
+    /// Le principe tient en une phrase : on n'ecrit que quand il y a quelque chose
+    /// de neuf a montrer, puis on se tait. L'ecran du GameDAC est aussi son menu de
+    /// reglages ; tant que personne n'ecrit, l'appareil peut l'afficher des que
+    /// l'utilisateur touche la molette, et la derniere image reste sinon en place.
+    ///
+    /// Un nouveau titre declenche donc une phase de defilement, puis une image
+    /// figee, puis plus rien jusqu'au morceau suivant.
+    /// </summary>
+    private void RythmerMusique()
+    {
+        if (_enPause || !_config.MusiqueSurGameDac)
+        {
+            if (_lieGameDac) RelacherGameDac();
+            return;
+        }
+
+        var titre = _musique.Titre;
+        if (!_musique.EnLecture || titre.Length == 0)
+        {
+            // Plus de musique : l'ecran revient entierement a l'appareil.
+            if (_lieGameDac) RelacherGameDac();
+            _titreAffiche = "";
+            return;
+        }
+
+        if (titre != _titreAffiche)
+        {
+            if (!_lieGameDac)
+            {
+                _lieGameDac = _gs.OuvrirGameDac();
+                if (!_lieGameDac)
+                {
+                    // On ne retient PAS le titre : sans cela, un echec passager
+                    // condamnerait ce morceau a ne jamais s'afficher.
+                    Program.Journaliser("Impossible de prendre la main sur le GameDAC.");
+                    return;
+                }
+            }
+            _titreAffiche = titre;
+
+            var largeur = _rendu.LargeurTitre(titre);
+            if (largeur > _rendu.LargeurUtile && _config.VitesseDefilementPxParSeconde > 0)
+            {
+                // Un passage complet, c'est la largeur du titre plus le blanc qui
+                // le separe de sa copie. Le plafond n'est la que par securite.
+                var cycle = largeur + Rendu.EspaceDefilement;
+                _defilementActif = true;
+                _defilementDebut = _chrono.Elapsed.TotalSeconds;
+                _defilementDuree = Math.Min(
+                    cycle / _config.VitesseDefilementPxParSeconde + 1.0,
+                    Math.Max(1, _config.DureeDefilementMaxSecondes));
+            }
+            else
+            {
+                // Titre court : une seule image suffit, inutile de le faire defiler.
+                _defilementActif = false;
+                EnvoyerMusique(titre, 0, fige: true);
+                return;
+            }
+        }
+
+        if (!_defilementActif)
+        {
+            // Rafraichissement lent : il fait avancer la barre de progression et,
+            // accessoirement, reprend l'ecran si l'utilisateur l'a laisse sur le
+            // menu du GameDAC. Entre deux, le silence lui laisse son appareil.
+            if (_chrono.Elapsed.TotalSeconds - _dernierEnvoi >= _config.RetourMusiqueSecondes)
+                EnvoyerMusique(titre, 0, fige: true);
+            return;
+        }
+
+        var ecoule = _chrono.Elapsed.TotalSeconds - _defilementDebut;
+        if (ecoule >= _defilementDuree && !_config.DefilementContinu)
+        {
+            _defilementActif = false;
+            EnvoyerMusique(titre, 0, fige: true);
+            return;
+        }
+
+        EnvoyerMusique(titre, (float)(ecoule * _config.VitesseDefilementPxParSeconde), fige: false);
+    }
+
+    private void EnvoyerMusique(string titre, float defilement, bool fige)
+    {
+        _dernierEnvoi = _chrono.Elapsed.TotalSeconds;
+        using var image = _rendu.PageMusique(
+            titre, _musique.Artiste, defilement, _decalage.Courant(), fige, _musique.Avancement);
+        _gs.EnvoyerImage(GameSense.EvtGameDac, Rendu.Empaqueter(image), 128, 52);
+    }
+
+    private void RelacherGameDac()
+    {
+        _lieGameDac = false;
+        _defilementActif = false;
+        _gs.FermerGameDac();
+    }
+
+    private void Eteindre()
+    {
+        _ecranAllume = false;
+        using var noir = Rendu.PageNoire(40);
+        _gs.EnvoyerImage(GameSense.EvtClavier, Rendu.Empaqueter(noir), 128, 40);
+    }
+
+    private void Quitter()
+    {
+        _minuteur.Stop();
+        _minuteurMusique.Stop();
+        if (_lieGameDac) RelacherGameDac();
+        _gs.Retirer();
+        _icone.Visible = false;
+        _icone.Dispose();
+        _rendu.Dispose();
+        _capteurs.Dispose();
+        _gs.Dispose();
+        ExitThread();
+    }
+}
