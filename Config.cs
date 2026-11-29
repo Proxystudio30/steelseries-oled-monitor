@@ -80,12 +80,16 @@ public sealed class Config
 
     /// <summary>
     /// Periode de rafraichissement du titre une fois le defilement termine, en
-    /// secondes. C'est elle qui fait avancer la barre de progression, et qui
-    /// redonne la main a la musique apres un passage dans le menu du GameDAC.
-    /// Plus elle est courte, plus le retour est rapide, mais plus le menu risque
-    /// d'etre interrompu pendant que tu l'utilises.
+    /// secondes. C'est elle qui fait vivre l'histogramme et avancer la barre de
+    /// progression, et qui redonne la main a la musique apres un passage dans le
+    /// menu du GameDAC.
+    ///
+    /// A 1 seconde, l'affichage est anime mais le programme ecrit sur l'ecran en
+    /// permanence : le menu de reglages du GameDAC devient difficile a utiliser.
+    /// Monter a 5 pour retrouver un menu confortable, au prix d'un histogramme
+    /// qui ne bouge plus qu'une fois toutes les cinq secondes.
     /// </summary>
-    public double RetourMusiqueSecondes { get; set; } = 5;
+    public double RetourMusiqueSecondes { get; set; } = 1;
 
     /// <summary>
     /// Cadence de redessin de l'ecran du GameDAC, en millisecondes. Elle est

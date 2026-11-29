@@ -86,11 +86,23 @@ public sealed class Histogramme
 
     public int NombreDeCases => _cases.Length;
 
+    /// <summary>Case en cours d'ecriture, ou -1 si rien n'a encore ete entendu.</summary>
+    public int IndexCourant { get; private set; } = -1;
+
+    /// <summary>
+    /// Niveau instantane de la case en cours. Il sert a faire vivre la barre de
+    /// tete : une case couvre plusieurs secondes de musique, donc sans cela
+    /// l'affichage resterait fige entre deux barres.
+    /// </summary>
+    public float NiveauCourant { get; private set; }
+
     /// <summary>Remet l'histogramme a zero : a appeler a chaque changement de morceau.</summary>
     public void Reinitialiser()
     {
         Array.Clear(_cases);
         Array.Clear(_remplies);
+        IndexCourant = -1;
+        NiveauCourant = 0;
     }
 
     /// <summary>Range un niveau dans la case correspondant a l'avancement donne.</summary>
@@ -99,6 +111,11 @@ public sealed class Histogramme
         var i = (int)(Math.Clamp(avancement, 0, 0.9999) * _cases.Length);
         if (niveau > _cases[i]) _cases[i] = niveau;
         _remplies[i] = true;
+
+        IndexCourant = i;
+        // Descente amortie : une crete tombe moins vite qu'elle ne monte, sinon
+        // la barre de tete clignote au lieu de suivre la musique.
+        NiveauCourant = niveau > NiveauCourant ? niveau : NiveauCourant * 0.6f + niveau * 0.4f;
     }
 
     /// <summary>
@@ -111,6 +128,10 @@ public sealed class Histogramme
     public double? Hauteur(int index)
     {
         if (index < 0 || index >= _cases.Length || !_remplies[index]) return null;
-        return Math.Sqrt(Math.Clamp(_cases[index], 0, 1));
+
+        // La case en cours affiche le niveau de l'instant, les precedentes le
+        // maximum entendu : la tete vit, le passe reste stable.
+        var brut = index == IndexCourant ? NiveauCourant : _cases[index];
+        return Math.Sqrt(Math.Clamp(brut, 0, 1));
     }
 }

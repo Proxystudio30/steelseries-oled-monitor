@@ -128,7 +128,7 @@ everything LibreHardwareMonitor can see on your machine.
 | `VitesseDefilementPxParSeconde` | 26 | Scroll speed, `0` for a single static frame per track |
 | `DefilementContinu` | false | Scroll forever — **keeps the DAC menu unreachable** |
 | `DureeDefilementMaxSecondes` | 60 | Safety cap on one scrolling pass |
-| `RetourMusiqueSecondes` | 5 | Slow refresh: advances the progress bar, takes the screen back |
+| `RetourMusiqueSecondes` | 1 | Refresh period: animates the histogram, takes the screen back. Raise to 5 for a usable DAC menu |
 | `CapteurTempCpu` | `Core (Tctl/Tdie)` | CPU temperature sensor name |
 | `Ventilateurs` | `System Fan #1..3` | Sensor name → short label shown on screen |
 
