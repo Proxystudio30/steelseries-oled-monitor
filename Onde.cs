@@ -12,6 +12,16 @@ public sealed class NiveauAudio : IDisposable
     private MMDeviceEnumerator? _enumerateur;
     private MMDevice? _peripherique;
     private DateTime _prochaineTentative = DateTime.MinValue;
+    private AudioEndpointVolumeNotificationDelegate? _abonnement;
+
+    /// <summary>
+    /// Instant de la derniere variation de volume de la sortie.
+    ///
+    /// C'est notre seul indice qu'on touche physiquement l'appareil : la molette
+    /// du GameDAC pilote le volume de Windows. Quand elle bouge, l'utilisateur a
+    /// la main sur son materiel, et le programme doit cesser d'ecrire sur l'ecran.
+    /// </summary>
+    public DateTime DerniereVariationVolume { get; private set; } = DateTime.MinValue;
 
     public NiveauAudio() => Acquerir();
 
@@ -19,9 +29,13 @@ public sealed class NiveauAudio : IDisposable
     {
         try
         {
+            Desabonner();
             _peripherique?.Dispose();
             _enumerateur ??= new MMDeviceEnumerator();
             _peripherique = _enumerateur.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+
+            _abonnement = _ => DerniereVariationVolume = DateTime.Now;
+            _peripherique.AudioEndpointVolume.OnVolumeNotification += _abonnement;
         }
         catch
         {
@@ -58,8 +72,20 @@ public sealed class NiveauAudio : IDisposable
         }
     }
 
+    private void Desabonner()
+    {
+        try
+        {
+            if (_abonnement is not null && _peripherique is not null)
+                _peripherique.AudioEndpointVolume.OnVolumeNotification -= _abonnement;
+        }
+        catch { /* le peripherique a pu disparaitre */ }
+        finally { _abonnement = null; }
+    }
+
     public void Dispose()
     {
+        Desabonner();
         _peripherique?.Dispose();
         _enumerateur?.Dispose();
     }

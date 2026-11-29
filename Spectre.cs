@@ -17,25 +17,50 @@ namespace OledMonitor;
 /// </summary>
 public sealed class Spectre : IDisposable
 {
-    /// <summary>
-    /// Taille de la fenetre d'analyse. 1024 echantillons font environ 21 ms a
-    /// 48 kHz : assez court pour suivre le rythme, assez long pour distinguer
-    /// les graves.
-    /// </summary>
-    private const int Fenetre = 1024;
+    private readonly object _verrou = new();
 
-    private const double FrequenceMin = 50;
-    private const double FrequenceMax = 16000;
+    private int _fenetre = 1024;
+
+    /// <summary>Frequence de la premiere colonne, en hertz.</summary>
+    public double FrequenceMin { get; set; } = 50;
+
+    /// <summary>Frequence de la derniere colonne, en hertz.</summary>
+    public double FrequenceMax { get; set; } = 16000;
 
     /// <summary>Plage dynamique affichee, en decibels sous le maximum courant.</summary>
-    private const double PlageDb = 55;
+    public double PlageDb { get; set; } = 55;
 
-    private readonly object _verrou = new();
+    /// <summary>Vitesse de retombee des colonnes, de 0 (instantanee) a 1 (figee).</summary>
+    public double Descente { get; set; } = 0.72;
+
+    /// <summary>
+    /// Taille de la fenetre d'analyse, en echantillons, ramenee a la puissance
+    /// de deux la plus proche : la transformee de Fourier rapide n'accepte que
+    /// celles-la.
+    /// </summary>
+    public int Fenetre
+    {
+        get => _fenetre;
+        set
+        {
+            var borne = (int)Math.Clamp(value, 256, 8192);
+            var puissance = 1 << (int)Math.Round(Math.Log2(borne));
+            if (puissance == _fenetre) return;
+
+            lock (_verrou)
+            {
+                _fenetre = puissance;
+                _tampon = new float[_fenetre];
+                _position = 0;
+                _ecrits = 0;
+            }
+        }
+    }
 
     // Tampon circulaire : on ecrit a la position courante et on avance, plutot
     // que de decaler le tableau. A 48 kHz, un decalage par echantillon
     // representerait des dizaines de millions de copies par seconde.
-    private readonly float[] _tampon = new float[Fenetre];
+    private float[] _tampon = new float[1024];
     private int _position;
     private int _ecrits;
 
@@ -115,8 +140,8 @@ public sealed class Spectre : IDisposable
                     for (var c = 0; c < canaux; c++) somme += echantillons[i + c];
 
                 _tampon[_position] = somme / canaux;
-                _position = (_position + 1) % Fenetre;
-                if (_ecrits < Fenetre) _ecrits++;
+                _position = (_position + 1) % _fenetre;
+                if (_ecrits < _fenetre) _ecrits++;
             }
         }
     }
@@ -140,27 +165,29 @@ public sealed class Spectre : IDisposable
             _affiche = new double[colonnes];
         }
 
-        var copie = new float[Fenetre];
+        float[] copie;
         lock (_verrou)
         {
-            if (_ecrits < Fenetre) return _colonnes;
+            if (_ecrits < _fenetre) return _affiche;
+            copie = new float[_fenetre];
             // On remet le tampon circulaire a plat, du plus ancien au plus recent.
-            var reste = Fenetre - _position;
+            var reste = _fenetre - _position;
             Array.Copy(_tampon, _position, copie, 0, reste);
             Array.Copy(_tampon, 0, copie, reste, _position);
         }
 
-        var complexe = new Complex[Fenetre];
-        for (var i = 0; i < Fenetre; i++)
+        var fenetre = _fenetre;
+        var complexe = new Complex[fenetre];
+        for (var i = 0; i < fenetre; i++)
         {
-            complexe[i].X = (float)(copie[i] * FastFourierTransform.HammingWindow(i, Fenetre));
+            complexe[i].X = (float)(copie[i] * FastFourierTransform.HammingWindow(i, fenetre));
             complexe[i].Y = 0;
         }
-        FastFourierTransform.FFT(true, (int)Math.Log2(Fenetre), complexe);
+        FastFourierTransform.FFT(true, (int)Math.Log2(fenetre), complexe);
 
         var echantillonnage = _format?.SampleRate ?? 48000;
-        var parCase = (double)echantillonnage / Fenetre;
-        var utiles = Fenetre / 2;
+        var parCase = (double)echantillonnage / fenetre;
+        var utiles = fenetre / 2;
 
         // Les colonnes sont reparties logarithmiquement : l'oreille entend les
         // octaves, pas les hertz. En lineaire, les trois quarts de l'ecran
@@ -198,7 +225,7 @@ public sealed class Spectre : IDisposable
 
             // Montee immediate, descente amortie : sans cela les colonnes
             // clignoteraient au rythme des transitoires au lieu de retomber.
-            _affiche[c] = Math.Max(part, _affiche[c] * 0.72);
+            _affiche[c] = Math.Max(part, _affiche[c] * Math.Clamp(Descente, 0, 0.98));
         }
 
         return _affiche;

@@ -92,6 +92,54 @@ public sealed class Config
     public double RetourMusiqueSecondes { get; set; } = 1;
 
     /// <summary>
+    /// Duree pendant laquelle le programme cesse d'ecrire sur l'ecran du GameDAC
+    /// apres une variation de volume, en secondes.
+    ///
+    /// La molette du GameDAC pilote le volume de Windows : quand elle bouge,
+    /// c'est que l'utilisateur a la main sur son appareil. On lui rend l'ecran
+    /// le temps qu'il consulte ses reglages. Mettre 0 pour desactiver.
+    /// </summary>
+    public double PauseApresVolumeSecondes { get; set; } = 8;
+
+    /// <summary>Duree de la liberation demandee par le menu de l'icone, en secondes.</summary>
+    public double LiberationManuelleSecondes { get; set; } = 30;
+
+    // --- Reglages de l'analyseur de spectre ---
+
+    /// <summary>
+    /// Taille de la fenetre d'analyse, en echantillons. Doit etre une puissance
+    /// de deux entre 256 et 8192.
+    ///
+    /// C'est le compromis central de l'analyse : a 48 kHz, 1024 echantillons
+    /// couvrent environ 21 ms et separent les frequences par pas de 47 Hz.
+    /// Doubler la fenetre affine les graves mais rend l'affichage plus mou ;
+    /// la diviser rend le spectre nerveux mais brouillon dans le bas.
+    ///
+    /// La frequence d'echantillonnage elle-meme, en general 48 kHz, est imposee
+    /// par Windows et ne se regle pas ici.
+    /// </summary>
+    public int FenetreAnalyse { get; set; } = 1024;
+
+    /// <summary>Frequence de la premiere colonne, en hertz.</summary>
+    public double FrequenceMinHz { get; set; } = 50;
+
+    /// <summary>Frequence de la derniere colonne, en hertz.</summary>
+    public double FrequenceMaxHz { get; set; } = 16000;
+
+    /// <summary>
+    /// Vitesse de retombee des colonnes, de 0 a 1. Plus la valeur est haute, plus
+    /// la descente est lente. 0 fait clignoter, 0.9 laisse une trainee.
+    /// </summary>
+    public double DescenteSpectre { get; set; } = 0.72;
+
+    /// <summary>
+    /// Plage dynamique affichee, en decibels sous le niveau le plus fort du
+    /// moment. Elargir fait apparaitre les details discrets, reduire renforce
+    /// le contraste entre les colonnes fortes et les faibles.
+    /// </summary>
+    public double PlageDynamiqueDb { get; set; } = 55;
+
+    /// <summary>
     /// Cadence de redessin de l'ecran du GameDAC, en millisecondes. Elle est
     /// independante de la lecture des capteurs : c'est elle qui rend le
     /// defilement du titre fluide.

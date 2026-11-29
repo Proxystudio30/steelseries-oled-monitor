@@ -75,6 +75,7 @@ internal sealed class Contexte : ApplicationContext
     private double _defilementDuree;
     private double _dernierEnvoi = double.NegativeInfinity;
     private string _dernierEchecDac = "";
+    private DateTime _libereJusqua = DateTime.MinValue;
 
     public Contexte()
     {
@@ -85,6 +86,7 @@ internal sealed class Contexte : ApplicationContext
 
         _capteurs = new Capteurs(_config);
         _musique.Initialiser();
+        AppliquerReglagesSpectre();
 
         try { lock (_verrouCapteurs) _capteurs.EcrireInventaire(Program.FichierInventaire); } catch { }
 
@@ -112,6 +114,16 @@ internal sealed class Contexte : ApplicationContext
         if (_config.MusiqueSurGameDac) _minuteurMusique.Start();
     }
 
+    /// <summary>Reporte les reglages de l'analyseur sur l'objet qui les applique.</summary>
+    private void AppliquerReglagesSpectre()
+    {
+        _spectre.Fenetre = _config.FenetreAnalyse;
+        _spectre.FrequenceMin = Math.Clamp(_config.FrequenceMinHz, 20, 2000);
+        _spectre.FrequenceMax = Math.Clamp(_config.FrequenceMaxHz, _spectre.FrequenceMin * 2, 22000);
+        _spectre.PlageDb = Math.Clamp(_config.PlageDynamiqueDb, 10, 120);
+        _spectre.Descente = _config.DescenteSpectre;
+    }
+
     private static DateTime DateConfig()
     {
         try { return File.GetLastWriteTimeUtc(Program.FichierConfig); }
@@ -132,8 +144,11 @@ internal sealed class Contexte : ApplicationContext
         menu.Items.Add("Afficher le titre sur le GameDAC", null, (_, _) =>
         {
             // On oublie le titre courant : le prochain tour le traitera comme un nouveau.
+            _libereJusqua = DateTime.MinValue;
             _titreAffiche = "";
         });
+        menu.Items.Add("Liberer l'ecran du GameDAC", null, (_, _) =>
+            _libereJusqua = DateTime.Now.AddSeconds(Math.Max(1, _config.LiberationManuelleSecondes)));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Ouvrir config.json", null, (_, _) => Ouvrir(Program.FichierConfig));
         menu.Items.Add("Voir les capteurs detectes", null, (_, _) =>
@@ -175,6 +190,7 @@ internal sealed class Contexte : ApplicationContext
                 _minuteurMusique.Stop();
                 if (_lieGameDac) RelacherGameDac();
             }
+            AppliquerReglagesSpectre();
             Program.Journaliser("config.json recharge.");
         }
         catch (Exception ex)
@@ -274,6 +290,25 @@ internal sealed class Contexte : ApplicationContext
         if (_enPause || !_config.MusiqueSurGameDac)
         {
             if (_lieGameDac) RelacherGameDac();
+            return;
+        }
+
+        // L'ecran du GameDAC est aussi son menu. On s'efface quand l'utilisateur
+        // a visiblement la main dessus : variation de volume (la molette pilote
+        // le volume de Windows) ou liberation demandee depuis l'icone.
+        if (_config.PauseApresVolumeSecondes > 0
+            && (DateTime.Now - _niveau.DerniereVariationVolume).TotalSeconds < _config.PauseApresVolumeSecondes)
+            _libereJusqua = _niveau.DerniereVariationVolume.AddSeconds(_config.PauseApresVolumeSecondes);
+
+        if (DateTime.Now < _libereJusqua)
+        {
+            if (_lieGameDac)
+            {
+                RelacherGameDac();
+                // Le prochain tour apres la pause retraitera le titre comme neuf,
+                // donc reliera l'ecran et redessinera.
+                _titreAffiche = "";
+            }
             return;
         }
 

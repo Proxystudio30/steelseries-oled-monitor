@@ -71,6 +71,13 @@ you left it on the menu. When playback stops, the event binding is removed
 entirely — and note that **stopping sends is not enough**: as long as the binding
 exists, SteelSeries keeps your last frame on screen.
 
+**Giving the screen back.** A real-time display writes constantly, so it never
+releases the device on its own. There is one usable signal: the GameDAC's dial
+drives the Windows output volume, and a volume change is observable through
+`AudioEndpointVolume`. When it moves, the app assumes you have your hand on the
+hardware, removes the event binding and stays quiet for a few seconds. The tray
+menu has a manual *release* entry for everything the dial does not cover.
+
 **Two timeouts, not one.** `game_event` only forwards a frame and answers in
 milliseconds, but `game_metadata` and `bind_game_event` make SteelSeries write to
 its database and can take several seconds right after logon. A single short
@@ -145,6 +152,8 @@ everything LibreHardwareMonitor can see on your machine.
 | `DefilementContinu` | false | Scroll forever — **keeps the DAC menu unreachable** |
 | `DureeDefilementMaxSecondes` | 60 | Safety cap on one scrolling pass |
 | `RetourMusiqueSecondes` | 1 | Refresh period: animates the histogram, takes the screen back. Raise to 5 for a usable DAC menu |
+| `PauseApresVolumeSecondes` | 8 | Stop writing to the DAC for this long after a volume change, so its menu works |
+| `LiberationManuelleSecondes` | 30 | Duration of the tray menu's manual release |
 | `CapteurTempCpu` | `Core (Tctl/Tdie)` | CPU temperature sensor name |
 | `Ventilateurs` | `System Fan #1..3` | Sensor name → short label shown on screen |
 
