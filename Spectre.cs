@@ -70,39 +70,120 @@ public sealed class Spectre : IDisposable
     private WaveFormat? _format;
     private DateTime _prochaineTentative = DateTime.MinValue;
 
+    // Peripherique ecoute, et surveillance de la sortie par defaut. La capture
+    // est attachee a UN peripherique : si Windows change de sortie par defaut
+    // (casque debranche, sortie qui disparait, choix manuel), elle continuerait
+    // d'ecouter l'ancienne, muette, et le spectre resterait vide sans erreur.
+    private string? _idPeripherique;
+    private volatile bool _arretee;
+    private DateTime _prochaineVerification = DateTime.MinValue;
+    private static readonly TimeSpan IntervalleVerification = TimeSpan.FromSeconds(2);
+
+    // Numero de la capture courante, protege par _verrou. Chaque capture ne
+    // peut ecrire dans le tampon que sous son propre numero : un paquet de
+    // l'ancien peripherique encore en vol au moment d'une bascule est ignore,
+    // au lieu d'etre melange (avec le mauvais nombre de canaux) au tampon neuf.
+    private int _generation;
+
+    // Dernier echec journalise : sur une sortie impossible a capturer, on
+    // reessaie toutes les 5 s, mais on ne le dit qu'une fois.
+    private string _dernierEchec = "";
+
+    private const double ReferenceInitiale = 1e-4;
+
     private double[] _colonnes = Array.Empty<double>();
     private double[] _affiche = Array.Empty<double>();
-    private double _reference = 1e-4;
+    private double _reference = ReferenceInitiale;
 
     public Spectre() => Demarrer();
 
     private void Demarrer()
     {
+        Arreter();
+
+        WasapiRecorder? capture = null;
+        string? id = null;
         try
         {
-            Arreter();
             _enumerateur ??= new MMDeviceEnumerator();
             using var sortie = _enumerateur.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
 
-            _capture = new WasapiRecorderBuilder()
+            // Tout ce qui interroge le peripherique passe AVANT le demarrage :
+            // une exception apres StartRecording laisserait tourner une capture
+            // que plus rien ne reference, et chaque nouvel essai en ajouterait une.
+            id = sortie.ID;
+            var nom = NomDe(sortie);
+
+            // Le tampon et l'echelle appartiennent a l'ancien peripherique : on
+            // repart de zero, sinon un passage d'une sortie forte a une sortie
+            // plus faible laisserait les barres ecrasees le temps que l'echelle
+            // redescende.
+            int generation;
+            lock (_verrou)
+            {
+                generation = ++_generation;
+                _position = 0;
+                _ecrits = 0;
+            }
+            Array.Clear(_affiche);
+            _reference = ReferenceInitiale;
+
+            capture = new WasapiRecorderBuilder()
                 .WithDevice(sortie)
                 .WithLoopbackCapture()
                 .Build();
-            _format = _capture.WaveFormat;
-            if (!EstFlottant32(_format))
+            var format = capture.WaveFormat;
+            if (!EstFlottant32(format))
                 Program.Journaliser(
-                    $"Format de capture inexploitable ({_format?.Encoding}, {_format?.BitsPerSample} bits) : spectre indisponible.");
+                    $"Format de capture inexploitable ({format?.Encoding}, {format?.BitsPerSample} bits) : spectre indisponible.");
 
-            _capture.DataAvailable += Recevoir;
-            _capture.RecordingStopped += (_, _) => _prochaineTentative = DateTime.UtcNow.AddSeconds(2);
-            _capture.StartRecording();
+            capture.DataAvailable += (tampon, drapeaux, _, _) => Recevoir(generation, format, tampon, drapeaux);
+            capture.RecordingStopped += (_, _) =>
+            {
+                // Seule la capture courante compte : l'arret d'une ancienne,
+                // remplacee entre-temps, relancerait la nouvelle en boucle.
+                if (generation != Volatile.Read(ref _generation)) return;
+                // Delai d'abord, drapeau ensuite : l'ecriture volatile du
+                // drapeau publie les deux, et Lire ne peut pas voir l'arret
+                // avec l'ancien delai.
+                _prochaineTentative = DateTime.UtcNow.AddSeconds(2);
+                _arretee = true;
+            };
+
+            _format = format;
+            _arretee = false;
+            capture.StartRecording();
+            _capture = capture;
+
+            if (_idPeripherique is not null && _idPeripherique != id)
+                Program.Journaliser($"Spectre : capture deplacee sur {nom}.");
+            _idPeripherique = id;
+            _dernierEchec = "";
         }
         catch (Exception ex)
         {
+            // La capture a moitie construite ne doit rien laisser derriere elle.
+            if (capture is not null)
+            {
+                try { capture.Dispose(); } catch { }
+            }
             _capture = null;
             _prochaineTentative = DateTime.UtcNow.AddSeconds(5);
-            Program.Journaliser($"Capture audio indisponible : {ex.GetBaseException().Message}");
+
+            var message = ex.GetBaseException().Message;
+            var cle = $"{id}|{message}";
+            if (cle != _dernierEchec)
+            {
+                _dernierEchec = cle;
+                Program.Journaliser($"Capture audio indisponible : {message}");
+            }
         }
+    }
+
+    private static string NomDe(MMDevice peripherique)
+    {
+        try { return peripherique.FriendlyName; }
+        catch { return "une nouvelle sortie"; }
     }
 
     /// <summary>Sous-format KSDATAFORMAT_SUBTYPE_IEEE_FLOAT.</summary>
@@ -122,15 +203,18 @@ public sealed class Spectre : IDisposable
 
     private void Arreter()
     {
-        try
-        {
-            if (_capture is null) return;
-            _capture.DataAvailable -= Recevoir;
-            _capture.StopRecording();
-            _capture.Dispose();
-        }
-        catch { /* le peripherique a pu disparaitre */ }
-        finally { _capture = null; }
+        var capture = _capture;
+        _capture = null;
+        if (capture is null) return;
+
+        // Les paquets encore en vol de cette capture seront ignores, et son
+        // evenement d'arret ne declenchera pas de redemarrage.
+        lock (_verrou) _generation++;
+
+        // Deux blocs distincts : sur un peripherique disparu, l'arret peut
+        // echouer, et la liberation doit avoir lieu quand meme.
+        try { capture.StopRecording(); } catch { }
+        try { capture.Dispose(); } catch { }
     }
 
     /// <summary>
@@ -139,10 +223,9 @@ public sealed class Spectre : IDisposable
     /// Tout le calcul attend l'affichage, et rien n'est conserve au-dela de la
     /// fenetre d'analyse.
     /// </summary>
-    private void Recevoir(ReadOnlySpan<byte> tampon, AudioClientBufferFlags drapeaux,
-        long positionPeripherique, long positionHorloge)
+    private void Recevoir(int generation, WaveFormat? format, ReadOnlySpan<byte> tampon,
+        AudioClientBufferFlags drapeaux)
     {
-        var format = _format;
         if (!EstFlottant32(format)) return;
 
         // WASAPI signale les paquets silencieux sans remplir le tampon : on les
@@ -153,6 +236,8 @@ public sealed class Spectre : IDisposable
 
         lock (_verrou)
         {
+            if (generation != _generation) return; // capture remplacee entre-temps
+
             for (var i = 0; i + canaux <= echantillons.Length; i += canaux)
             {
                 float somme = 0;
@@ -172,11 +257,20 @@ public sealed class Spectre : IDisposable
     /// </summary>
     public double[] Lire(int colonnes)
     {
-        if (_capture is null)
+        if (_capture is null || _arretee)
         {
             if (DateTime.UtcNow < _prochaineTentative) return Array.Empty<double>();
             Demarrer();
             if (_capture is null) return Array.Empty<double>();
+        }
+        else if (DateTime.UtcNow >= _prochaineVerification)
+        {
+            _prochaineVerification = DateTime.UtcNow + IntervalleVerification;
+            if (IdSortieParDefaut() is { } id && id != _idPeripherique)
+            {
+                Demarrer();
+                if (_capture is null) return Array.Empty<double>();
+            }
         }
 
         if (_colonnes.Length != colonnes)
@@ -249,6 +343,21 @@ public sealed class Spectre : IDisposable
         }
 
         return _affiche;
+    }
+
+    /// <summary>Identifiant de la sortie par defaut actuelle, ou null s'il n'y en a pas.</summary>
+    private string? IdSortieParDefaut()
+    {
+        try
+        {
+            _enumerateur ??= new MMDeviceEnumerator();
+            using var sortie = _enumerateur.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            return sortie.ID;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public void Dispose()

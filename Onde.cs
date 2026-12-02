@@ -11,23 +11,54 @@ public sealed class NiveauAudio : IDisposable
 {
     private MMDeviceEnumerator? _enumerateur;
     private MMDevice? _peripherique;
+    private string? _idPeripherique;
     private DateTime _prochaineTentative = DateTime.MinValue;
+
+    // Si Windows change de sortie par defaut sans que l'ancienne disparaisse
+    // (choix manuel, sortie du casque qui revient), lire l'ancienne ne leve
+    // aucune erreur : elle renvoie simplement 0. On reverifie donc la sortie
+    // par defaut a intervalle regulier.
+    private DateTime _prochaineVerification = DateTime.MinValue;
+    private static readonly TimeSpan IntervalleVerification = TimeSpan.FromSeconds(2);
 
     public NiveauAudio() => Acquerir();
 
     private void Acquerir()
     {
+        Liberer();
         try
         {
-            _peripherique?.Dispose();
             _enumerateur ??= new MMDeviceEnumerator();
             _peripherique = _enumerateur.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            _idPeripherique = _peripherique.ID;
         }
         catch
         {
-            _peripherique = null;
+            Liberer();
             // Pas de peripherique de sortie, ou changement en cours : on reessaiera.
             _prochaineTentative = DateTime.UtcNow.AddSeconds(5);
+        }
+    }
+
+    private void Liberer()
+    {
+        try { _peripherique?.Dispose(); } catch { }
+        _peripherique = null;
+        _idPeripherique = null;
+    }
+
+    /// <summary>Identifiant de la sortie par defaut actuelle, ou null s'il n'y en a pas.</summary>
+    private string? IdSortieParDefaut()
+    {
+        try
+        {
+            _enumerateur ??= new MMDeviceEnumerator();
+            using var sortie = _enumerateur.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            return sortie.ID;
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -43,6 +74,15 @@ public sealed class NiveauAudio : IDisposable
             Acquerir();
             if (_peripherique is null) return null;
         }
+        else if (DateTime.UtcNow >= _prochaineVerification)
+        {
+            _prochaineVerification = DateTime.UtcNow + IntervalleVerification;
+            if (IdSortieParDefaut() is { } id && id != _idPeripherique)
+            {
+                Acquerir();
+                if (_peripherique is null) return null;
+            }
+        }
 
         try
         {
@@ -50,9 +90,9 @@ public sealed class NiveauAudio : IDisposable
         }
         catch
         {
-            // Le peripherique par defaut a change (casque branche, sortie
-            // basculee sur le GameDAC...) : on en reprend un au prochain tour.
-            _peripherique = null;
+            // Le peripherique a disparu (casque debranche...) : on en reprend
+            // un au prochain essai.
+            Liberer();
             _prochaineTentative = DateTime.UtcNow.AddSeconds(2);
             return null;
         }
@@ -60,7 +100,7 @@ public sealed class NiveauAudio : IDisposable
 
     public void Dispose()
     {
-        _peripherique?.Dispose();
+        Liberer();
         _enumerateur?.Dispose();
     }
 }
